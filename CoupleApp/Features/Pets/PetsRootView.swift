@@ -127,7 +127,7 @@ struct PetsDetailView: View {
                 HStack(spacing: 12) {
                     quickButton("💸", "Трата") { sheet = .entry }
                     quickButton("🩺", "Что сделать") { sheet = .task }
-                    quickButton("⚖️", "Вес", tint: .red) { sheet = .weight }
+                    quickButton("⚖️", "Записать вес") { sheet = .weight }
                 }
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
@@ -236,11 +236,11 @@ struct PetsDetailView: View {
                 Text(title).font(.subheadline.weight(.semibold))
             }
             .frame(maxWidth: .infinity, minHeight: 40)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(tint.opacity(tint == .red ? 0.9 : 0.18)))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(tint.opacity(0.18)))
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.borderless)
-        .foregroundStyle(tint == .red ? Color.white : Color.primary)
+        .foregroundStyle(.primary)
     }
 }
 
