@@ -15,6 +15,7 @@ enum PlannerFeature {
             PlannerTask.self,
             PlannerPayment.self,
             PlannerSubscription.self,
+            PlannerDeposit.self,
             PlannerGroupKind.self, PlannerSubscriptionType.self,
             PlannerErrandKind.self,
             PlannerColorRule.self,

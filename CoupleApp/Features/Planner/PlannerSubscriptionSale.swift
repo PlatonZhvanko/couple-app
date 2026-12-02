@@ -394,7 +394,7 @@ struct PlannerListPickScreen: View {
 }
 
 /// Клиент: тут только кнопка выбора, список и поиск на отдельном экране.
-private struct PlannerSaleClientSection: View {
+struct PlannerSaleClientSection: View {
     @Binding var client: PlannerClientDirectory.Entry?
     @Environment(\.modelContext) private var context
 
@@ -515,6 +515,9 @@ struct PlannerSubscriptionSettingsView: View {
             }
             for sub in PlannerPaymentStore.allSubscriptions(context) {
                 result[sub.clientID, default: 0] += sub.amount
+            }
+            for item in PlannerDepositStore.topUps(context) {
+                result[item.clientID, default: 0] += item.amount
             }
             earned = result
         }

@@ -37,6 +37,7 @@ struct StatisticsRootView: View {
     @Query private var events: [PlannerEvent]
     @Query private var payments: [PlannerPayment]
     @Query private var subscriptions: [PlannerSubscription]
+    @Query private var deposits: [PlannerDeposit]
 
     var body: some View {
         NavigationStack {
@@ -127,7 +128,7 @@ struct StatisticsRootView: View {
     }
 
     private var reloadKey: String {
-        "\(shifts.count)-\(moneyOps.count)-\(moods.count)-\(events.count)-\(payments.count)-\(subscriptions.count)-\(events.map(\.updatedAt).max()?.timeIntervalSince1970 ?? 0)-\(payments.map(\.updatedAt).max()?.timeIntervalSince1970 ?? 0)-\(period.interval.start.timeIntervalSince1970)-\(period.interval.end.timeIntervalSince1970)"
+        "\(shifts.count)-\(moneyOps.count)-\(moods.count)-\(events.count)-\(payments.count)-\(subscriptions.count)-\(deposits.count)-\(deposits.map(\.updatedAt).max()?.timeIntervalSince1970 ?? 0)-\(events.map(\.updatedAt).max()?.timeIntervalSince1970 ?? 0)-\(payments.map(\.updatedAt).max()?.timeIntervalSince1970 ?? 0)-\(period.interval.start.timeIntervalSince1970)-\(period.interval.end.timeIntervalSince1970)"
     }
 
     private func reload() {

@@ -28,10 +28,14 @@ struct PlannerRecordView: View {
     @Query private var payments: [PlannerPayment]
     @Query(filter: #Predicate<PlannerSubscription> { $0.deletedAt == nil })
     private var subscriptions: [PlannerSubscription]
+    @Query(filter: #Predicate<PlannerDeposit> { $0.deletedAt == nil })
+    private var deposits: [PlannerDeposit]
 
     /// Посчитано один раз, а не при каждой перерисовке: остаток абонемента, действие абонемента, цена.
     @State private var balances: [UUID: String] = [:]
     @State private var covered: Set<UUID> = []
+    @State private var depositBalances: [UUID: Double] = [:]
+    @State private var depositClient: PlannerClientDirectory.Entry?
     @State private var groupPrice: Double = PlannerPricing.group
     @State private var ownPrices: [UUID: Double] = [:]
 
@@ -149,9 +153,13 @@ struct PlannerRecordView: View {
             }
             .onChange(of: paymentsSignature) { _, _ in refreshDerived() }
             .onChange(of: subscriptions.count) { _, _ in refreshDerived() }
+            .onChange(of: deposits.count) { _, _ in refreshDerived() }
             .sheet(isPresented: $showMoveSheet) { moveSheet }
             .sheet(item: $subscriptionClient) { client in
                 PlannerSubscriptionSaleSheet(month: day, client: client)
+            }
+            .sheet(item: $depositClient) { client in
+                PlannerDepositSheet(client: client, lockedClient: true)
             }
         }
         .environment(\.locale, PlannerCalendar.locale)
@@ -471,8 +479,10 @@ struct PlannerRecordView: View {
                     canEdit: canEdit,
                     isGroup: event.categoryValue != .personal,
                     hasSubscription: covered.contains(client.id),
+                    hasDeposit: (depositBalances[client.id] ?? 0) > 0.004,
                     onSelect: { select($0, for: client) },
                     onSubscription: { subscriptionClient = client },
+                    onDeposit: { depositClient = client },
                     onAmount: { setAmount($0, for: client) }
                 )
             }
@@ -491,7 +501,9 @@ struct PlannerRecordView: View {
         groupPrice = PlannerPaymentStore.price(for: event, context: context)
         ownPrices = PlannerPaymentStore.customPrices(context)
         let ids = Set(participants.map(\.id))
-        guard !ids.isEmpty else { balances = [:]; covered = []; return }
+        guard !ids.isEmpty else { balances = [:]; covered = []; depositBalances = [:]; return }
+        let allDeposits = PlannerDepositStore.balances(context)
+        depositBalances = allDeposits.filter { ids.contains($0.key) }
         let monthStart = PlannerCalendar.startOfMonth(day)
         let monthEnd = cal.date(byAdding: .month, value: 1, to: monthStart) ?? monthStart
         let subMethod = PlannerPayMethod.subscription.rawValue
@@ -514,6 +526,10 @@ struct PlannerRecordView: View {
                 applies[sub.kindName] = ok
             }
             if ok { cover.insert(sub.clientID) }
+        }
+        for (id, value) in depositBalances where abs(value) > 0.004 {
+            let line = "Депозит: \(PlannerDepositStore.format(value))"
+            texts[id] = texts[id].map { $0 + "\n" + line } ?? line
         }
         balances = texts
         covered = cover
@@ -603,8 +619,10 @@ private struct PlannerPaymentRow: View {
     let canEdit: Bool
     let isGroup: Bool
     let hasSubscription: Bool
+    let hasDeposit: Bool
     let onSelect: (PlannerPayMethod) -> Void
     let onSubscription: () -> Void
+    let onDeposit: () -> Void
     let onAmount: (Double) -> Void
 
     @State private var expanded = false
@@ -618,7 +636,12 @@ private struct PlannerPaymentRow: View {
     }
 
     private var choices: [PlannerPayMethod] {
-        hasSubscription ? [.cash, .transfer, .subscription, .unpaid] : [.cash, .transfer, .unpaid]
+        var list: [PlannerPayMethod] = [.cash, .transfer]
+        if hasSubscription { list.append(.subscription) }
+        // Депозит предлагаем, только если на нём что-то есть (или он уже выбран в этой записи).
+        if hasDeposit || method == .deposit { list.append(.deposit) }
+        list.append(.unpaid)
+        return list
     }
 
     var body: some View {
@@ -676,7 +699,15 @@ private struct PlannerPaymentRow: View {
                         .buttonStyle(.borderless)
                     }
                     Spacer()
-                    if method != .none {
+                    Button(action: onDeposit) {
+                        Label("Пополнить депозит", systemImage: "plus.circle")
+                            .font(.footnote)
+                    }
+                    .buttonStyle(.borderless)
+                }
+                if method != .none {
+                    HStack {
+                        Spacer()
                         Button("Сбросить") {
                             onSelect(.none)
                             withAnimation(.snappy) { expanded = false }
