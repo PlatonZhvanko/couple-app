@@ -29,6 +29,9 @@ struct StatisticsClientReportView: View {
         snapshot.subscriptions.filter { $0.clientID == clientID }.sorted { $0.soldAt > $1.soldAt }
     }
     private var soldInPeriod: [PlannerSubscription] { subs.filter { period.contains($0.soldAt) } }
+    private var topUps: [PlannerDeposit] {
+        snapshot.deposits.filter { $0.clientID == clientID && period.contains($0.at) }.sorted { $0.at > $1.at }
+    }
 
     private func money(_ value: Double) -> String { PlannerPricing.format(value) }
 
@@ -64,7 +67,7 @@ struct StatisticsClientReportView: View {
                 }
                 StatisticsLine(
                     title: "💵 Заработано",
-                    value: money(cash.reduce(0) { $0 + $1.amount } + fines.reduce(0) { $0 + $1.amount } + soldInPeriod.reduce(0) { $0 + $1.amount })
+                    value: money(cash.reduce(0) { $0 + $1.amount } + fines.reduce(0) { $0 + $1.amount } + soldInPeriod.reduce(0) { $0 + $1.amount } + topUps.reduce(0) { $0 + $1.amount })
                 ) {
                     ForEach(cash) { payment in
                         StatisticsDetailRow(
@@ -78,6 +81,13 @@ struct StatisticsClientReportView: View {
                             title: "⚠️ Штраф",
                             caption: StatisticsFormat.day(payment.day),
                             value: money(payment.amount)
+                        )
+                    }
+                    ForEach(topUps, id: \.syncID) { item in
+                        StatisticsDetailRow(
+                            title: "🏦 Пополнение депозита",
+                            caption: "\(StatisticsFormat.day(item.at)) · \(item.methodTitle)",
+                            value: money(item.amount)
                         )
                     }
                     ForEach(soldInPeriod) { sub in

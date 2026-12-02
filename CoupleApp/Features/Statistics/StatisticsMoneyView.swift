@@ -18,6 +18,29 @@ struct StatisticsMoneyView: View {
     private var soldList: [PlannerSubscription] {
         snapshot.subscriptions.filter { period.contains($0.soldAt) }.sorted { $0.soldAt > $1.soldAt }
     }
+    private func topUps(_ method: PlannerPayMethod?) -> [PlannerDeposit] {
+        snapshot.deposits
+            .filter { period.contains($0.at) && (method == nil || $0.methodValue == method) }
+            .sorted { $0.at > $1.at }
+    }
+    private var depositTotal: Double { topUps(nil).reduce(0) { $0 + $1.amount } }
+    /// Оплаты занятий депозитом за период (не приход).
+    private var depositSpentList: [PlannerPayment] {
+        snapshot.depositSpends.filter { period.contains($0.day) }.sorted { $0.day > $1.day }
+    }
+    /// Остатки по клиентам на сегодня: все пополнения минус все оплаты с депозита.
+    private struct DepositBalance: Identifiable {
+        let id: UUID
+        let value: Double
+    }
+    private var depositBalances: [DepositBalance] {
+        var map: [UUID: Double] = [:]
+        for item in snapshot.deposits { map[item.clientID, default: 0] += item.amount }
+        for item in snapshot.depositSpends { map[item.clientID, default: 0] -= item.amount }
+        return map.filter { abs($0.value) > 0.004 }
+            .map { DepositBalance(id: $0.key, value: $0.value) }
+            .sorted { snapshot.name($0.id).localizedCaseInsensitiveCompare(snapshot.name($1.id)) == .orderedAscending }
+    }
     private func sum(_ list: [PlannerPayment]) -> Double { list.reduce(0) { $0 + $1.amount } }
     private var sold: Double { soldList.reduce(0) { $0 + $1.amount } }
 
@@ -66,7 +89,7 @@ struct StatisticsMoneyView: View {
     var body: some View {
         List {
             Section("💰 Заработано за период") {
-                LabeledContent("Всего", value: PlannerPricing.format(sum(cashList) + sum(transferList) + sold + sum(fineList)))
+                LabeledContent("Всего", value: PlannerPricing.format(sum(cashList) + sum(transferList) + sold + sum(fineList) + depositTotal))
                     .font(.headline)
                 StatisticsLine(title: "💵 Наличные", value: PlannerPricing.format(sum(cashList))) {
                     if cashList.isEmpty { Text("Нет оплат").foregroundStyle(.secondary) }
@@ -90,6 +113,35 @@ struct StatisticsMoneyView: View {
                         )
                     }
                 }
+                StatisticsLine(title: "🏦 Пополнения депозита", value: PlannerPricing.format(depositTotal)) {
+                    StatisticsDetailRow(title: "💵 Наличными", value: PlannerPricing.format(topUps(.cash).reduce(0) { $0 + $1.amount }))
+                    StatisticsDetailRow(title: "💳 Переводом", value: PlannerPricing.format(topUps(.transfer).reduce(0) { $0 + $1.amount }))
+                    if topUps(nil).isEmpty { Text("Пополнений нет").foregroundStyle(.secondary) }
+                    ForEach(topUps(nil), id: \.syncID) { item in
+                        StatisticsDetailRow(
+                            title: snapshot.name(item.clientID),
+                            caption: "\(StatisticsFormat.day(item.at)) · \(item.methodTitle)",
+                            value: PlannerPricing.format(item.amount)
+                        )
+                    }
+                }
+            }
+
+            Section {
+                StatisticsLine(title: "Оплачено депозитом", value: PlannerPricing.format(sum(depositSpentList))) {
+                    if depositSpentList.isEmpty { Text("Оплат с депозита нет").foregroundStyle(.secondary) }
+                    ForEach(depositSpentList) { paymentRow($0) }
+                }
+                StatisticsLine(title: "Сейчас лежит на депозитах", value: PlannerPricing.format(depositBalances.reduce(0) { $0 + $1.value })) {
+                    if depositBalances.isEmpty { Text("Депозитов нет").foregroundStyle(.secondary) }
+                    ForEach(depositBalances) { item in
+                        StatisticsDetailRow(title: snapshot.name(item.id), value: PlannerPricing.format(item.value))
+                    }
+                }
+            } header: {
+                Text("🏦 Депозиты")
+            } footer: {
+                Text("Пополнение депозита это приход денег, оно входит в «Заработано» (наличные или перевод). Оплата занятия депозитом денег не приносит: они уже посчитаны при пополнении, поэтому в «Заработано» не добавляются.")
             }
 
             Section("🚗 Машина") {

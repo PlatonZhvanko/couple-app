@@ -101,6 +101,12 @@ enum PlannerClientMerge {
                 old.markDeleted()
             }
 
+            // Депозиты дубликатов переходят к оставленному клиенту.
+            for deposit in PlannerDepositStore.topUps(context) where dupIDs.contains(deposit.clientID) {
+                deposit.clientID = keeper.syncID
+                deposit.markChanged()
+            }
+
             for old in allSubs where old.deletedAt == nil && dupIDs.contains(old.clientID) {
                 let newID = PlannerSubscription.makeID(clientID: keeper.syncID, month: old.month)
                 if let target = subByID[newID] {

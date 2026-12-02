@@ -92,7 +92,9 @@ extension PlannerClientDirectory {
             .filter { $0.clientID == clientID }.reduce(0) { $0 + $1.amount }
         let sold = PlannerPaymentStore.allSubscriptions(context)
             .filter { $0.clientID == clientID }.reduce(0) { $0 + $1.amount }
-        let earned = cash + sold
+        let topUps = PlannerDepositStore.topUps(context)
+            .filter { $0.clientID == clientID }.reduce(0) { $0 + $1.amount }
+        let earned = cash + sold + topUps
         return (visits, earned)
     }
 }

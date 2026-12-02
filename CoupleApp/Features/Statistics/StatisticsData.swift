@@ -85,6 +85,10 @@ struct StatisticsSnapshot {
     var subscriptions: [PlannerSubscription] = []
     /// Списания тренировок с абонементов.
     var charges: [PlannerPayment] = []
+    /// Пополнения депозитов клиентов (приход денег).
+    var deposits: [PlannerDeposit] = []
+    /// Оплаты занятий с депозита (не приход: деньги уже учтены при пополнении).
+    var depositSpends: [PlannerPayment] = []
     var clients: [UUID: String] = [:]
     var eventTitles: [UUID: String] = [:]
 
@@ -120,6 +124,8 @@ struct StatisticsSnapshot {
         snap.cashPayments = paid.filter { map[$0.eventID]?.isCancelled(on: $0.day) != true }
         snap.subscriptions = PlannerPaymentStore.allSubscriptions(context)
         snap.charges = live.filter { $0.methodValue == .subscription }
+        snap.deposits = PlannerDepositStore.topUps(context)
+        snap.depositSpends = live.filter { $0.methodValue == .deposit }
 
         // Записи iClients, слитые с занятием планера (подтверждённый корт), не считаем второй раз.
         let aliases = (try? context.fetch(FetchDescriptor<PlannerCourtAlias>())) ?? []

@@ -10,6 +10,8 @@ enum PlannerPayMethod: String, CaseIterable, Identifiable {
     case cash
     case transfer
     case subscription
+    /// Оплата с депозита клиента (списание вручную).
+    case deposit
     /// Не оплатили (крестик).
     case unpaid
 
@@ -21,6 +23,7 @@ enum PlannerPayMethod: String, CaseIterable, Identifiable {
         case .cash: "Наличные"
         case .transfer: "Перевод"
         case .subscription: "Абонемент"
+        case .deposit: "Депозит"
         case .unpaid: "Не оплатили"
         }
     }
@@ -31,6 +34,7 @@ enum PlannerPayMethod: String, CaseIterable, Identifiable {
         case .cash: "нал"
         case .transfer: "перевод"
         case .subscription: "абонемент"
+        case .deposit: "депозит"
         case .unpaid: "не оплатил"
         }
     }
@@ -41,6 +45,7 @@ enum PlannerPayMethod: String, CaseIterable, Identifiable {
         case .cash: "banknote.fill"
         case .transfer: "creditcard.fill"
         case .subscription: "ticket.fill"
+        case .deposit: "banknote"
         case .unpaid: "xmark.circle.fill"
         }
     }
@@ -52,6 +57,7 @@ enum PlannerPayMethod: String, CaseIterable, Identifiable {
         case .cash: "💵"
         case .transfer: "💳"
         case .subscription: "📜"
+        case .deposit: "🪙"
         case .unpaid: "❌"
         }
     }
@@ -63,11 +69,12 @@ enum PlannerPayMethod: String, CaseIterable, Identifiable {
         case .cash: "Наличные"
         case .transfer: "Перевод"
         case .subscription: "Абонемент"
+        case .deposit: "Депозит"
         case .unpaid: "Не оплатил"
         }
     }
 
-    var isPaid: Bool { self == .cash || self == .transfer || self == .subscription }
+    var isPaid: Bool { self == .cash || self == .transfer || self == .subscription || self == .deposit }
 }
 
 /// Цены по умолчанию (всегда можно поправить вручную в самой записи).

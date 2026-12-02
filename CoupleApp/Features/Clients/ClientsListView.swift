@@ -148,6 +148,8 @@ struct ClientsClientDetailView: View {
                 Text("Необязательно: так будут выглядеть его персональные тренировки в журнале.")
             }
 
+            PlannerDepositSection(clientID: client.syncID, clientName: client.name)
+
             Section {
                 NavigationLink {
                     StatisticsClientReportView(clientID: client.syncID, name: client.name)

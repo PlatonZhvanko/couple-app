@@ -33,6 +33,7 @@ struct StatisticsClientsView: View {
             let next = subs.first { cal.isDate($0.month, equalTo: nextMonth, toGranularity: .month) }
             let cash = snapshot.cashPayments.filter { $0.clientID == id && period.contains($0.day) }.reduce(0) { $0 + $1.amount }
             let bought = subs.filter { period.contains($0.soldAt) }.reduce(0) { $0 + $1.amount }
+                + snapshot.deposits.filter { $0.clientID == id && period.contains($0.at) }.reduce(0) { $0 + $1.amount }
             var note: String?
             if current != nil && next == nil && daysLeft <= 7 {
                 note = "Пора продлевать: абонемент заканчивается через \(daysLeft) дн."

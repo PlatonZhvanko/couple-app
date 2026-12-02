@@ -59,6 +59,8 @@ struct PlannerCalendarView: View {
     private var colorRules: [PlannerColorRule]
     @Query(filter: #Predicate<PlannerSubscription> { $0.deletedAt == nil })
     private var subscriptions: [PlannerSubscription]
+    @Query(filter: #Predicate<PlannerDeposit> { $0.deletedAt == nil })
+    private var deposits: [PlannerDeposit]
     @Query(filter: #Predicate<PlannerCourtAlias> { $0.deletedAt == nil })
     private var courtAliases: [PlannerCourtAlias]
     /// Сверка с iClients: строится один раз за перерисовку.
@@ -210,7 +212,7 @@ struct PlannerCalendarView: View {
                         Image(systemName: "dollarsign.circle.fill")
                     }
                     .disabled(showsPartner)
-                    .accessibilityLabel(account.current == .owner ? "Приход денег" : "Продать абонемент")
+                    .accessibilityLabel(account.current == .owner ? "Приход денег" : "Абонемент и депозит")
                     Button {
                         sheetTarget = SheetTarget(kind: .edit, event: nil, day: selectedDay)
                     } label: {
@@ -264,7 +266,7 @@ struct PlannerCalendarView: View {
             if account.current == .owner {
                 PlannerMoneyOpSheet(day: selectedDay)
             } else {
-                PlannerSubscriptionSaleSheet(month: selectedDay)
+                PlannerSalesSheet(month: selectedDay)
             }
         }
     }
@@ -428,7 +430,11 @@ struct PlannerCalendarView: View {
         let sold = subscriptions
             .filter { cal.isDateInToday($0.soldAt) }
             .reduce(0) { $0 + $1.amount }
-        return cash + sold
+        // Пополнения депозита сегодня: это приход денег. Оплата занятия депозитом новых денег не даёт.
+        let topUps = deposits
+            .filter { cal.isDateInToday($0.at) }
+            .reduce(0) { $0 + $1.amount }
+        return cash + sold + topUps
     }
 
     private var plannerBody: some View {
