@@ -33,7 +33,7 @@ struct PlannerRecordView: View {
     @State private var balances: [UUID: String] = [:]
     @State private var covered: Set<UUID> = []
     @State private var groupPrice: Double = PlannerPricing.group
-    @State private var groupKind: PlannerGroupKind?
+    @State private var ownPrices: [UUID: Double] = [:]
 
     init(event: PlannerEvent, day: Date, linkedRecord: PlannerEvent? = nil,
          onEdit: @escaping () -> Void, onMove: @escaping () -> Void,
@@ -466,7 +466,7 @@ struct PlannerRecordView: View {
                     name: client.name,
                     method: method(of: client),
                     amount: dayPayments.first { $0.clientID == client.id }?.amount
-                        ?? groupKind?.price(for: client.id) ?? groupPrice,
+                        ?? ownPrices[client.id] ?? groupPrice,
                     balanceText: balances[client.id],
                     canEdit: canEdit,
                     isGroup: event.categoryValue != .personal,
@@ -489,7 +489,7 @@ struct PlannerRecordView: View {
     /// для каждого ребёнка при каждой перерисовке и подвешивало приложение).
     private func refreshDerived() {
         groupPrice = PlannerPaymentStore.price(for: event, context: context)
-        groupKind = PlannerPaymentStore.groupKind(for: event, context: context)
+        ownPrices = PlannerPaymentStore.customPrices(context)
         let ids = Set(participants.map(\.id))
         guard !ids.isEmpty else { balances = [:]; covered = []; return }
         let monthStart = PlannerCalendar.startOfMonth(day)

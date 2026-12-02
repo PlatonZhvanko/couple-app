@@ -85,6 +85,9 @@ struct ClientsClientDetailView: View {
     @Query private var history: [ClientsAppointment]
     @State private var sheet: ClientsSheet?
     @State private var planner: (visits: Int, earned: Double) = (0, 0)
+    @State private var priceText = ""
+    @FocusState private var priceFocused: Bool
+    @Environment(SyncCoordinator.self) private var sync
 
     init(client: ClientsClient, member: CoupleMember) {
         self.client = client
@@ -115,6 +118,23 @@ struct ClientsClientDetailView: View {
 
             Section {
                 LabeledContent("Дата рождения", value: client.birthday.map { $0.formatted(.dateTime.day().month(.wide).year()) } ?? "не указана")
+            }
+
+            Section {
+                HStack {
+                    Text("Своя стоимость")
+                    Spacer()
+                    TextField("2000", text: $priceText)
+                        .keyboardType(.numberPad)
+                        .multilineTextAlignment(.trailing)
+                        .frame(width: 90)
+                        .focused($priceFocused)
+                    Text("₽").foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("💰 Стоимость")
+            } footer: {
+                Text("Пусто — стандартная: 2000 за личную тренировку и цена группы в группе. Своя стоимость сразу применяется ко всем будущим неоплаченным записям клиента, прошедшие не меняются.")
             }
 
             Section("📝 Заметки") {
@@ -159,7 +179,12 @@ struct ClientsClientDetailView: View {
             }
         }
         .navigationTitle(client.name)
-        .task { planner = PlannerClientDirectory.stats(for: client.syncID, context: context) }
+        .task {
+            planner = PlannerClientDirectory.stats(for: client.syncID, context: context)
+            priceText = client.customPrice > 0 ? "\(Int(client.customPrice.rounded()))" : ""
+        }
+        .onChange(of: priceFocused) { _, focused in if !focused { savePrice() } }
+        .onDisappear(perform: savePrice)
         .toolbar {
             Button("Изменить") { sheet = .editClient(client) }
         }
@@ -169,6 +194,18 @@ struct ClientsClientDetailView: View {
         .onChange(of: client.deletedAt) { _, deleted in
             if deleted != nil { dismiss() }
         }
+    }
+
+    /// Сохраняет свою стоимость и сразу подтягивает будущие неоплаченные записи клиента.
+    private func savePrice() {
+        let clean = priceText.trimmingCharacters(in: .whitespaces)
+        let value = clean.isEmpty ? 0 : max(0, Double(clean) ?? client.customPrice)
+        guard abs(value - client.customPrice) > 0.001 else { return }
+        client.customPrice = value
+        client.markChanged()
+        try? context.save()
+        PlannerGroupKindStore.reprice(context)
+        sync.requestSync()
     }
 
     private func contactButton(_ title: String, _ image: String, _ url: URL?) -> some View {

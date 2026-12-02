@@ -15,6 +15,8 @@ final class ClientsClient: SyncableModel {
         var birthday: Date?
         /// "iclients" — клиент добавлен автоматически из YClients. Нет в старых записях.
         var source: String?
+        /// Своя стоимость занятия. Нет в старых записях.
+        var customPrice: Double?
     }
 
     static let recordKind = "clients.client"
@@ -27,6 +29,8 @@ final class ClientsClient: SyncableModel {
     var createdAt: Date = Date.now
     var birthday: Date? = nil
     var source: String? = nil
+    /// Своя стоимость занятия для этого клиента. 0 — стандартная (2000 личная, цена группы в группе).
+    var customPrice: Double = 0
     var updatedAt: Date = Date.now
     var deletedAt: Date? = nil
     var needsSync: Bool = true
@@ -44,7 +48,8 @@ final class ClientsClient: SyncableModel {
     }
 
     var payload: Payload {
-        Payload(name: name, phone: phone, note: note, member: member, createdAt: createdAt, birthday: birthday, source: source)
+        Payload(name: name, phone: phone, note: note, member: member, createdAt: createdAt, birthday: birthday, source: source,
+                customPrice: customPrice > 0 ? customPrice : nil)
     }
 
     func apply(_ payload: Payload) {
@@ -55,6 +60,7 @@ final class ClientsClient: SyncableModel {
         createdAt = payload.createdAt
         birthday = payload.birthday
         source = payload.source
+        customPrice = payload.customPrice ?? 0
     }
 
     /// Только цифры телефона (для WhatsApp и звонка).
