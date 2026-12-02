@@ -99,7 +99,7 @@ struct PlannerGroupEditor: View {
         _category = State(initialValue: kind.categoryValue)
         _memberIDs = State(initialValue: kind.memberIDs)
         _priceText = State(initialValue: "\(Int(kind.price.rounded()))")
-        _clientPriceTexts = State(initialValue: kind.clientPrices.mapValues { "\(Int($0.rounded()))" })
+        _clientPriceTexts = State(initialValue: [:])
     }
 
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespaces) }
@@ -213,6 +213,10 @@ struct PlannerGroupEditor: View {
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             directory = PlannerClientDirectory.all(context)
+            // Своя стоимость хранится в карточке клиента, здесь показываем то же значение.
+            for (id, price) in PlannerPaymentStore.customPrices(context) where clientPriceTexts[id] == nil {
+                clientPriceTexts[id] = "\(Int(price.rounded()))"
+            }
             if PlannerGroupKindStore.reprice(context, kind: kind) { sync.requestSync() }
         }
         .onDisappear(perform: save)
@@ -256,17 +260,23 @@ struct PlannerGroupEditor: View {
         let reordered = memberIDs != kind.memberIDs
         kind.memberIDs = memberIDs
         if let value = Double(priceText) { kind.price = max(0, value) }
-        var special: [UUID: Double] = [:]
-        for id in memberIDs {
-            if let text = clientPriceTexts[id], let value = Double(text.trimmingCharacters(in: .whitespaces)), value >= 0 {
-                special[id] = value
-            }
-        }
-        kind.clientPrices = special
         kind.markChanged()
         try? context.save()
-        // Новые цены сразу ложатся на все будущие занятия группы (прошедшие не трогаем).
-        PlannerGroupKindStore.reprice(context, kind: kind)
+        // Своя стоимость клиентов хранится в их карточках (одно значение на всё приложение).
+        let clients = (try? context.fetch(FetchDescriptor<ClientsClient>(predicate: #Predicate { $0.deletedAt == nil }))) ?? []
+        for client in clients where memberIDs.contains(client.syncID) {
+            guard let text = clientPriceTexts[client.syncID] else { continue }
+            let clean = text.trimmingCharacters(in: .whitespaces)
+            let value = clean.isEmpty ? 0 : (Double(clean) ?? client.customPrice)
+            if abs(value - client.customPrice) > 0.001 {
+                client.customPrice = max(0, value)
+                client.markChanged()
+            }
+        }
+        try? context.save()
+        // Новые цены сразу ложатся на все будущие занятия (прошедшие не трогаем).
+        PlannerGroupKindStore.reprice(context)
+
         PlannerGroupKindStore.propagate(context, kind: kind, ids: added)
         if reordered { PlannerGroupKindStore.applyOrder(context, kind: kind) }
         sync.requestSync()
