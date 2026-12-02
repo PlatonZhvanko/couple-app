@@ -2,14 +2,19 @@ import Foundation
 import UserNotifications
 
 /// Сертификат бесплатного аккаунта Apple живёт 7 дней, потом приложение не запускается.
-/// За 12 часов до конца напоминаем (локальное уведомление) переустановить сборку.
+/// Напоминание приходит на ВСЕ устройства (Платоня, Настя, Mac): первое через 5 дней 22 часа
+/// после установки (срок считаем 6 дней 10 часов, минус 12 часов), дальше раз в день до переустановки.
 /// Дата установки = первый запуск новой сборки: новая установка меняет файл программы.
 enum CertificateReminder {
-    private static let id = "app.certificate.reminder"
+    private static let idPrefix = "app.certificate.reminder."
+    private static let testID = "app.certificate.test"
     private static let installedKey = "cert.installedAt"
     private static let signatureKey = "cert.buildSignature"
-    private static let validDays = 7
-    private static let hoursBefore = 12
+    private static let testDoneKey = "cert.testSentFor"
+    /// Через сколько после установки первое напоминание: 5 дней 22 часа.
+    private static let firstOffset: TimeInterval = (5 * 24 + 22) * 3_600
+    /// Повторы раз в сутки.
+    private static let repeats = 3
 
     /// Отпечаток установленной сборки: меняется при каждой новой установке из Xcode.
     private static var signature: String {
@@ -24,45 +29,54 @@ enum CertificateReminder {
         return "\(build)|\(stamp)"
     }
 
-    /// Вызывать при каждом открытии. `enabled` — только телефон Платони.
+    /// Вызывать при каждом открытии приложения (у всех аккаунтов).
     @MainActor
-    static func refresh(enabled: Bool) {
-        let center = UNUserNotificationCenter.current()
-        guard enabled else {
-            center.removePendingNotificationRequests(withIdentifiers: [id])
-            return
-        }
-        #if targetEnvironment(macCatalyst)
-        center.removePendingNotificationRequests(withIdentifiers: [id])
-        return
-        #else
+    static func refresh() {
         let defaults = UserDefaults.standard
         let current = signature
         var installed = defaults.double(forKey: installedKey)
-        if installed == 0 || defaults.string(forKey: signatureKey) != current {
+        let isNewInstall = installed == 0 || defaults.string(forKey: signatureKey) != current
+        if isNewInstall {
             installed = Date.now.timeIntervalSince1970
             defaults.set(installed, forKey: installedKey)
             defaults.set(current, forKey: signatureKey)
         }
-        let expires = Date(timeIntervalSince1970: installed).addingTimeInterval(Double(validDays) * 86_400)
-        let fire = expires.addingTimeInterval(-Double(hoursBefore) * 3_600)
-        guard fire > .now else {
-            center.removePendingNotificationRequests(withIdentifiers: [id])
-            return
+        let base = Date(timeIntervalSince1970: installed)
+        var plans: [(String, Date, String, String)] = []
+        for day in 0..<repeats {
+            let fire = base.addingTimeInterval(firstOffset + Double(day) * 86_400)
+            guard fire > .now else { continue }
+            plans.append(("\(idPrefix)\(day)", fire, "Пора обновить приложение",
+                          "Сертификат «Вдвоём» скоро истечёт. Переустанови приложение из Xcode, пока оно не перестало открываться."))
         }
+        // Одноразовое тестовое уведомление через минуту после первого запуска этой сборки.
+        let needsTest = defaults.string(forKey: testDoneKey) != current
+        if needsTest {
+            defaults.set(current, forKey: testDoneKey)
+            plans.append((testID, .now.addingTimeInterval(60), "Проверка уведомлений",
+                          "Это тест: напоминание об обновлении сертификата будет приходить так же."))
+        }
+        let center = UNUserNotificationCenter.current()
         Task {
-            center.removePendingNotificationRequests(withIdentifiers: [id])
+            let pending = await center.pendingNotificationRequests()
+            center.removePendingNotificationRequests(withIdentifiers: pending.map(\.identifier).filter { $0.hasPrefix(idPrefix) })
+            guard !plans.isEmpty else { return }
             let granted = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
             guard granted else { return }
-            let content = UNMutableNotificationContent()
-            content.title = "Пора обновить приложение"
-            content.body = "Сертификат «Вдвоём» истекает примерно через 12 часов. Переустанови приложение из Xcode, пока оно не перестало открываться."
-            content.sound = .default
-            let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: fire)
-            try? await center.add(UNNotificationRequest(
-                identifier: id, content: content,
-                trigger: UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)))
+            for (id, fire, title, body) in plans {
+                let content = UNMutableNotificationContent()
+                content.title = title
+                content.body = body
+                content.sound = .default
+                let trigger: UNNotificationTrigger
+                if id == testID {
+                    trigger = UNTimeIntervalNotificationTrigger(timeInterval: 60, repeats: false)
+                } else {
+                    let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: fire)
+                    trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
+                }
+                try? await center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
+            }
         }
-        #endif
     }
 }
