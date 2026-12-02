@@ -114,6 +114,7 @@ struct PlannerRecordView: View {
                     if let linkedRecord { courtConfirmedSection(linkedRecord) }
                     actionsSection
                 }
+                PlannerQuickNotes(event: event, canEdit: canEdit && !readOnly)
             }
             .navigationTitle("Запись")
             .navigationBarTitleDisplayMode(.inline)
@@ -790,5 +791,50 @@ private struct PlannerFineRow: View {
         .onChange(of: amountText) { _, text in
             if let value = Double(text), abs(value - amount) > 0.001 { onAmount(value) }
         }
+    }
+}
+
+
+/// Заметка внизу любой записи: видна сразу, правится на месте.
+struct PlannerQuickNotes: View {
+    let event: PlannerEvent
+    let canEdit: Bool
+
+    @Environment(\.modelContext) private var context
+    @Environment(SyncCoordinator.self) private var sync
+    @State private var text = ""
+    @State private var loaded = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        Section {
+            if canEdit {
+                TextField("Заметка", text: $text, axis: .vertical)
+                    .lineLimit(2...8)
+                    .focused($focused)
+            } else {
+                Text(text.isEmpty ? "Заметок нет" : text)
+                    .foregroundStyle(text.isEmpty ? .secondary : .primary)
+            }
+        } header: {
+            Text("📝 Заметка")
+        }
+        .onAppear {
+            guard !loaded else { return }
+            text = event.notes
+            loaded = true
+        }
+        .onChange(of: focused) { _, isFocused in if !isFocused { save() } }
+        .onDisappear(perform: save)
+    }
+
+    private func save() {
+        guard loaded, canEdit else { return }
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard clean != event.notes else { return }
+        event.notes = clean
+        event.markChanged()
+        try? context.save()
+        sync.requestSync()
     }
 }
