@@ -36,6 +36,8 @@ struct RootTabView: View {
             MoodReminder.refreshIfEnabled()
             MoodSleepReminder.refreshIfEnabled()
             ReminderScheduler.refresh()
+            // Напоминание про сертификат (7 дней) приходит только на телефон Платони.
+            CertificateReminder.refresh(enabled: me == .owner)
             if !features.contains(where: { $0.id == selection }) && selection != SettingsFeature.feature.id {
                 selection = features.first?.id ?? SettingsFeature.feature.id
             }

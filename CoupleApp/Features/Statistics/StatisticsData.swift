@@ -138,7 +138,7 @@ struct StatisticsSnapshot {
                             id: key, eventTitle: event.plainTitle, day: day, start: start,
                             clientID: clientID, category: event.categoryValue,
                             method: row?.methodValue ?? .none,
-                            amount: row?.amount ?? PlannerPaymentStore.price(for: event, context: context),
+                            amount: row?.amount ?? PlannerPaymentStore.price(for: event, context: context, clientID: clientID),
                             cancelled: event.isCancelled(on: day)
                         ))
                     }

@@ -59,6 +59,10 @@ struct PlannerGroupSettingsView: View {
                 }
             }
         }
+        .onAppear {
+            // Старые будущие записи подтягиваются к ценам из настроек групп.
+            if PlannerGroupKindStore.reprice(context) { sync.requestSync() }
+        }
     }
 
     private func add() {
@@ -82,6 +86,8 @@ struct PlannerGroupEditor: View {
     @State private var category: PlannerCategory
     @State private var memberIDs: [UUID]
     @State private var priceText: String
+    /// Особые цены клиентов (текстом, пусто — цена группы).
+    @State private var clientPriceTexts: [UUID: String]
     @State private var query = ""
     @State private var directory: [PlannerClientDirectory.Entry] = []
     @State private var confirmDelete = false
@@ -93,6 +99,7 @@ struct PlannerGroupEditor: View {
         _category = State(initialValue: kind.categoryValue)
         _memberIDs = State(initialValue: kind.memberIDs)
         _priceText = State(initialValue: "\(Int(kind.price.rounded()))")
+        _clientPriceTexts = State(initialValue: kind.clientPrices.mapValues { "\(Int($0.rounded()))" })
     }
 
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespaces) }
@@ -139,6 +146,13 @@ struct PlannerGroupEditor: View {
                     HStack {
                         Label(client.name, systemImage: "person.fill")
                         Spacer()
+                        TextField(priceText.isEmpty ? "цена" : priceText, text: clientPriceBinding(client.id))
+                            .keyboardType(.numberPad)
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 64)
+                            .padding(.horizontal, 6)
+                            .background(RoundedRectangle(cornerRadius: 6).fill(Color(.tertiarySystemFill)))
+                        Text("₽").foregroundStyle(.secondary)
                         Button {
                             memberIDs.removeAll { $0 == client.id }
                         } label: {
@@ -182,7 +196,7 @@ struct PlannerGroupEditor: View {
             } header: {
                 Text("👥 Постоянные клиенты")
             } footer: {
-                Text("Они сами добавятся, когда выберешь эту группу при создании записи.")
+                Text("Они сами добавятся, когда выберешь эту группу при создании записи. Справа можно указать клиенту свою цену, если она не такая, как у группы (пусто — цена группы).")
             }
 
             if account.current == .partner {
@@ -197,7 +211,10 @@ struct PlannerGroupEditor: View {
         }
         .navigationTitle(kind.name)
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { directory = PlannerClientDirectory.all(context) }
+        .onAppear {
+            directory = PlannerClientDirectory.all(context)
+            if PlannerGroupKindStore.reprice(context, kind: kind) { sync.requestSync() }
+        }
         .onDisappear(perform: save)
         .environment(\.editMode, .constant(.active))
         .confirmationDialog("Удалить группу?", isPresented: $confirmDelete, titleVisibility: .visible) {
@@ -209,6 +226,10 @@ struct PlannerGroupEditor: View {
                 dismiss()
             }
         }
+    }
+
+    private func clientPriceBinding(_ id: UUID) -> Binding<String> {
+        Binding(get: { clientPriceTexts[id] ?? "" }, set: { clientPriceTexts[id] = $0 })
     }
 
     private func addTyped() {
@@ -235,8 +256,17 @@ struct PlannerGroupEditor: View {
         let reordered = memberIDs != kind.memberIDs
         kind.memberIDs = memberIDs
         if let value = Double(priceText) { kind.price = max(0, value) }
+        var special: [UUID: Double] = [:]
+        for id in memberIDs {
+            if let text = clientPriceTexts[id], let value = Double(text.trimmingCharacters(in: .whitespaces)), value >= 0 {
+                special[id] = value
+            }
+        }
+        kind.clientPrices = special
         kind.markChanged()
         try? context.save()
+        // Новые цены сразу ложатся на все будущие занятия группы (прошедшие не трогаем).
+        PlannerGroupKindStore.reprice(context, kind: kind)
         PlannerGroupKindStore.propagate(context, kind: kind, ids: added)
         if reordered { PlannerGroupKindStore.applyOrder(context, kind: kind) }
         sync.requestSync()
