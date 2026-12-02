@@ -84,7 +84,12 @@ final class SyncCoordinator {
     }
 
     func syncNow() async {
-        guard account.isServerMode, let client = account.client, client.session != nil else { return }
+        guard account.isServerMode else { return }
+        guard let client = account.client, client.session != nil else {
+            // Раньше здесь было молчаливое «ничего не делаем»: данные не ходили, а ошибки не было видно.
+            status = .failed("Вход на сервере потерян. Выйдите из аккаунта в настройках и войдите по почте и паролю заново.")
+            return
+        }
         if isRunning { runAgain = true; return }
         isRunning = true
         defer { isRunning = false }
