@@ -527,22 +527,43 @@ enum PlannerPaymentStore {
         autoCharge(context, events: events, days: days)
     }
 
-    /// Тренировки клиентов с абонементом сразу списываются с него (без галочек).
-    /// Уже отмеченное вручную не трогаем.
-    static func autoCharge(_ context: ModelContext, events: [PlannerEvent], days: [Date]) {
+    /// Когда занятие в этот день закончилось (после этого момента визит считается состоявшимся).
+    static func occurrenceEnd(_ event: PlannerEvent, day: Date) -> Date {
+        if event.isAllDay { return cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: day)) ?? day }
+        return PlannerCalendar.combine(day: day, time: event.end)
+    }
+
+    /// Тренировки клиентов с абонементом списываются с него только ПОСЛЕ того, как визит состоялся
+    /// (наступили день и время окончания занятия). Будущие занятия не списываем, а ошибочно списанные
+    /// заранее возвращаем. Уже отмеченное вручную (наличные, перевод, долг) не трогаем.
+    static func autoCharge(_ context: ModelContext, events: [PlannerEvent], days: [Date], now: Date = .now) {
+        // 1. Возвращаем списания за занятия, которые ещё не состоялись.
+        let byID = eventMap(events)
+        let subscriptionMethod = PlannerPayMethod.subscription.rawValue
+        var reverted = false
+        for row in allPayments(context) where row.deletedAt == nil && row.method == subscriptionMethod {
+            guard let event = byID[row.eventID] else { continue }
+            if occurrenceEnd(event, day: row.day) > now {
+                row.markDeleted()
+                reverted = true
+            }
+        }
+        if reverted { try? context.save() }
+
         let subs = ((try? context.fetch(FetchDescriptor<PlannerSubscription>())) ?? []).filter { $0.deletedAt == nil }
         guard !subs.isEmpty else { return }
-        // Абонемент действует только на группы и школу.
+        // 2. Списываем только состоявшиеся визиты. Абонемент действует только на группы и школу.
         for event in events where isTraining(event) && event.categoryValue != .personal && !event.participantIDs.isEmpty {
-            for day in days where event.startsOn(day) && !event.isCancelled(on: day) {
+            for day in days where event.startsOn(day) && !event.isCancelled(on: day) && occurrenceEnd(event, day: day) <= now {
                 for clientID in event.participantIDs {
                     let hasSubscription = subs.contains {
                         $0.clientID == clientID && $0.covers(day)
                             && PlannerSubscriptionTypeStore.applies($0, to: event, context: context)
                     }
-                    guard hasSubscription,
-                          payment(context, eventID: event.syncID, day: day, clientID: clientID) == nil
-                    else { continue }
+                    guard hasSubscription else { continue }
+                    // Уже есть живая отметка: не трогаем. Вернули мы сами (метод абонемента, удалена): списываем заново.
+                    if let existing = payment(context, eventID: event.syncID, day: day, clientID: clientID),
+                       !(existing.deletedAt != nil && existing.method == subscriptionMethod) { continue }
                     set(context, event: event, day: day, clientID: clientID, method: .subscription)
                 }
             }
