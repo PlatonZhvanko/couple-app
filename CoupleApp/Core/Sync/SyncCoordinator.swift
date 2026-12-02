@@ -23,6 +23,11 @@ final class SyncCoordinator {
     /// Растёт только когда с сервера пришли новые данные: экраны обновляются по нему, а не при каждом опросе.
     private(set) var dataVersion = 0
 
+    /// Для экрана диагностики: когда последний раз запрос прошёл и чем кончилась последняя ошибка.
+    private(set) var lastSuccessAt: Date? = nil
+    private(set) var lastError: String? = nil
+    private(set) var lastErrorAt: Date? = nil
+
     @ObservationIgnored private let container: ModelContainer
     @ObservationIgnored private let account: AccountStore
     @ObservationIgnored private let adapters: [String: SyncAdapter]
@@ -87,6 +92,7 @@ final class SyncCoordinator {
         guard account.isServerMode else { return }
         guard let client = account.client, client.session != nil else {
             // Раньше здесь было молчаливое «ничего не делаем»: данные не ходили, а ошибки не было видно.
+            lastError = "Нет токена входа (сессия потеряна)"; lastErrorAt = .now
             status = .failed("Вход на сервере потерян. Выйдите из аккаунта в настройках и войдите по почте и паролю заново.")
             return
         }
@@ -104,9 +110,13 @@ final class SyncCoordinator {
                     lastSyncedAt = now
                     UserDefaults.standard.set(now, forKey: Keys.lastSynced)
                 }
+                lastSuccessAt = now
+                lastError = nil
                 if changed { dataVersion += 1 }
                 if status != .idle { status = .idle }
             } catch {
+                lastError = error.localizedDescription
+                lastErrorAt = .now
                 status = .failed(error.localizedDescription)
                 return
             }
