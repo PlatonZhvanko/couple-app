@@ -33,6 +33,7 @@ struct PlannerRecordView: View {
     @State private var balances: [UUID: String] = [:]
     @State private var covered: Set<UUID> = []
     @State private var groupPrice: Double = PlannerPricing.group
+    @State private var groupKind: PlannerGroupKind?
 
     init(event: PlannerEvent, day: Date, linkedRecord: PlannerEvent? = nil,
          onEdit: @escaping () -> Void, onMove: @escaping () -> Void,
@@ -137,6 +138,8 @@ struct PlannerRecordView: View {
             }
             .onAppear {
                 clients = PlannerClientDirectory.all(context)
+                // Будущие неоплаченные строки этой записи подтягиваем к актуальным ценам группы.
+                if PlannerPaymentStore.reprice(context, event: event) { sync.requestSync() }
                 refreshDerived()
                 // Телефон читаем один раз, а не при каждой перерисовке экрана.
                 if event.isFromYClients, let id = event.participantIDs.first {
@@ -419,7 +422,7 @@ struct PlannerRecordView: View {
                     name: client.name,
                     method: method(of: client),
                     amount: dayPayments.first { $0.clientID == client.id }?.amount
-                        ?? PlannerPaymentStore.price(for: event, context: context),
+                        ?? PlannerPaymentStore.price(for: event, context: context, clientID: client.id),
                     canEdit: canEdit,
                     onSelect: { select($0, for: client) },
                     onAmount: { setAmount($0, for: client) }
@@ -462,7 +465,7 @@ struct PlannerRecordView: View {
                     name: client.name,
                     method: method(of: client),
                     amount: dayPayments.first { $0.clientID == client.id }?.amount
-                        ?? groupPrice,
+                        ?? groupKind?.price(for: client.id) ?? groupPrice,
                     balanceText: balances[client.id],
                     canEdit: canEdit,
                     isGroup: event.categoryValue != .personal,
@@ -485,6 +488,7 @@ struct PlannerRecordView: View {
     /// для каждого ребёнка при каждой перерисовке и подвешивало приложение).
     private func refreshDerived() {
         groupPrice = PlannerPaymentStore.price(for: event, context: context)
+        groupKind = PlannerPaymentStore.groupKind(for: event, context: context)
         let ids = Set(participants.map(\.id))
         guard !ids.isEmpty else { balances = [:]; covered = []; return }
         let monthStart = PlannerCalendar.startOfMonth(day)

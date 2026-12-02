@@ -330,15 +330,49 @@ enum PlannerPaymentStore {
         try? context.save()
     }
 
+    /// Вид группы по названию занятия (без учёта регистра; не зависит от id, поэтому переименование не ломает цену).
+    static func groupKind(for event: PlannerEvent, context: ModelContext) -> PlannerGroupKind? {
+        let title = event.title.trimmingCharacters(in: .whitespaces)
+        guard !title.isEmpty else { return nil }
+        let all = (try? context.fetch(FetchDescriptor<PlannerGroupKind>(predicate: #Predicate { $0.deletedAt == nil }))) ?? []
+        return all.first { $0.name.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(title) == .orderedSame }
+    }
+
     /// Цена занятия: у группы — своя (из настроек групп), иначе по умолчанию.
-    static func price(for event: PlannerEvent, context: ModelContext) -> Double {
+    /// Если задан клиент и у него в группе своя цена, берётся она.
+    static func price(for event: PlannerEvent, context: ModelContext, clientID: UUID? = nil) -> Double {
         guard event.categoryValue == .group || event.categoryValue == .school else {
             return PlannerPricing.price(for: event.categoryValue)
         }
-        let id = PlannerGroupKind.makeID(name: event.title)
-        let found = try? context.fetch(FetchDescriptor<PlannerGroupKind>(predicate: #Predicate { $0.syncID == id }))
-        if let kind = found?.first, kind.deletedAt == nil { return kind.price }
-        return PlannerPricing.group
+        guard let kind = groupKind(for: event, context: context) else { return PlannerPricing.group }
+        if let clientID { return kind.price(for: clientID) }
+        return kind.price
+    }
+
+    /// Приводит цены ещё не прошедших занятий к ценам из настроек группы.
+    /// Меняются только строки без оплаты (нет отметки или «не оплатил»); прошедшие и оплаченные не трогаем.
+    @discardableResult
+    static func reprice(_ context: ModelContext, event: PlannerEvent, now: Date = .now) -> Bool {
+        guard event.deletedAt == nil, event.categoryValue == .group || event.categoryValue == .school,
+              let kind = groupKind(for: event, context: context) else { return false }
+        let id = event.syncID
+        let rows = (try? context.fetch(FetchDescriptor<PlannerPayment>(predicate: #Predicate {
+            $0.eventID == id && $0.deletedAt == nil
+        }))) ?? []
+        let none = PlannerPayMethod.none.rawValue
+        let unpaid = PlannerPayMethod.unpaid.rawValue
+        var changed = false
+        for row in rows where row.method == none || row.method == unpaid {
+            guard PlannerCalendar.combine(day: row.day, time: event.start) > now else { continue }
+            let target = kind.price(for: row.clientID)
+            if abs(row.amount - target) > 0.001 {
+                row.amount = target
+                row.markChanged()
+                changed = true
+            }
+        }
+        if changed { try? context.save() }
+        return changed
     }
 
     /// Сколько спишется с абонемента клиента за занятие в этот день.
@@ -375,7 +409,7 @@ enum PlannerPaymentStore {
         method: PlannerPayMethod? = nil,
         amount: Double? = nil
     ) -> PlannerPayment {
-        let price = Self.price(for: event, context: context)
+        let price = Self.price(for: event, context: context, clientID: clientID)
         let item: PlannerPayment
         if let existing = payment(context, eventID: event.syncID, day: day, clientID: clientID) {
             item = existing
@@ -581,6 +615,8 @@ final class PlannerGroupKind: SyncableModel {
         /// Постоянные клиенты группы. Нет в старых записях.
         var memberIDs: [UUID]?
         var price: Double?
+        /// Индивидуальные цены клиентов: «id=цена» построчно. Нет в старых записях.
+        var clientPrices: String?
     }
 
     static let recordKind = "planner.group_kind"
@@ -593,9 +629,30 @@ final class PlannerGroupKind: SyncableModel {
     var memberIDs: [UUID] = []
     /// Цена с клиента по умолчанию.
     var price: Double = PlannerPricing.group
+    /// Особые цены отдельных клиентов этой группы: строки «id клиента=цена».
+    var clientPricesRaw: String = ""
     var updatedAt: Date = Date.now
     var deletedAt: Date? = nil
     var needsSync: Bool = true
+
+    /// Индивидуальные цены клиентов. Нет записи — действует цена группы.
+    var clientPrices: [UUID: Double] {
+        get {
+            var result: [UUID: Double] = [:]
+            for line in clientPricesRaw.split(separator: "\n") {
+                let parts = line.split(separator: "=", maxSplits: 1)
+                if parts.count == 2, let id = UUID(uuidString: String(parts[0])), let value = Double(parts[1]) {
+                    result[id] = value
+                }
+            }
+            return result
+        }
+        set {
+            clientPricesRaw = newValue.map { "\($0.key.uuidString)=\($0.value)" }.sorted().joined(separator: "\n")
+        }
+    }
+
+    func price(for clientID: UUID) -> Double { clientPrices[clientID] ?? price }
 
     init(name: String, category: PlannerCategory) {
         self.syncID = Self.makeID(name: name)
@@ -608,13 +665,17 @@ final class PlannerGroupKind: SyncableModel {
         apply(payload)
     }
 
-    var payload: Payload { Payload(name: name, category: category, memberIDs: memberIDs, price: price) }
+    var payload: Payload {
+        Payload(name: name, category: category, memberIDs: memberIDs, price: price,
+                clientPrices: clientPricesRaw.isEmpty ? nil : clientPricesRaw)
+    }
 
     func apply(_ payload: Payload) {
         name = payload.name
         category = payload.category
         memberIDs = payload.memberIDs ?? []
         price = payload.price ?? PlannerPricing.group
+        clientPricesRaw = payload.clientPrices ?? ""
     }
 
     var categoryValue: PlannerCategory { category == PlannerCategory.school.rawValue ? .school : .group }
@@ -647,6 +708,25 @@ enum PlannerGroupKindStore {
         }
         try? context.save()
         return item
+    }
+
+    /// Цены всех будущих занятий группы приводятся к настройкам группы.
+    /// `kind` не указан — для всех групп (при открытии настроек групп).
+    @discardableResult
+    static func reprice(_ context: ModelContext, kind: PlannerGroupKind? = nil) -> Bool {
+        let now = Date.now
+        let events = (try? context.fetch(FetchDescriptor<PlannerEvent>(predicate: #Predicate { $0.deletedAt == nil }))) ?? []
+        var changed = false
+        for event in events where [PlannerCategory.group, .school].contains(event.categoryValue) {
+            if let kind, event.title.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(kind.name) != .orderedSame { continue }
+            if event.repeatValue != .none {
+                if let until = event.repeatUntil, until < now { continue }
+            } else if event.end < now {
+                continue
+            }
+            if PlannerPaymentStore.reprice(context, event: event, now: now) { changed = true }
+        }
+        return changed
     }
 
     /// Добавляет клиентов шаблона группы во все ещё не прошедшие записи этой группы.

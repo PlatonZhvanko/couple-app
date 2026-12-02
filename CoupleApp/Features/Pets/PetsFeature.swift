@@ -6,7 +6,7 @@ enum PetsFeature {
         id: "pets",
         title: "Питомцы",
         systemImage: "pawprint.fill",
-        models: [PetsPet.self, PetsTask.self, PetsEntry.self],
+        models: [PetsPet.self, PetsTask.self, PetsEntry.self, PetsWeight.self],
         calendarItems: { context, interval in
             PetsCalendar.items(context: context, interval: interval)
         }

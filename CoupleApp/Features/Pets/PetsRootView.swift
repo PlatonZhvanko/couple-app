@@ -5,9 +5,13 @@ import SwiftUI
 struct PetsRootView: View {
     @Environment(\.modelContext) private var context
     @Environment(SyncCoordinator.self) private var sync
+    @Environment(AccountStore.self) private var account
 
     @Query(filter: #Predicate<PetsPet> { $0.deletedAt == nil }, sort: \PetsPet.createdAt)
     private var pets: [PetsPet]
+
+    @Query(filter: #Predicate<PetsWeight> { $0.deletedAt == nil })
+    private var weights: [PetsWeight]
 
     @Query(filter: #Predicate<PetsTask> { $0.deletedAt == nil }, sort: \PetsTask.createdAt)
     private var tasks: [PetsTask]
@@ -17,7 +21,9 @@ struct PetsRootView: View {
     /// Меняется при любых правках питомцев и дел (в том числе со второго телефона): тогда уведомления пересоздаются.
     private var signature: String {
         (pets.map { "\($0.syncID)\($0.updatedAt.timeIntervalSince1970)" }
-            + tasks.map { "\($0.syncID)\($0.updatedAt.timeIntervalSince1970)\($0.isDone)" }).joined(separator: "|")
+            + tasks.map { "\($0.syncID)\($0.updatedAt.timeIntervalSince1970)\($0.isDone)" }
+            + weights.map { "\($0.syncID)\($0.updatedAt.timeIntervalSince1970)" }
+            + [account.current.rawValue]).joined(separator: "|")
     }
 
     var body: some View {
@@ -58,6 +64,8 @@ struct PetsRootView: View {
         }
         .task(id: signature) {
             PetsNotifications.reschedule(pets: pets, tasks: tasks)
+            // Напоминание про вес приходит только на телефон Платони.
+            PetsWeightReminder.reschedule(pets: pets, weights: weights, enabled: account.current == .owner)
         }
     }
 
@@ -84,7 +92,7 @@ struct PetsRootView: View {
 struct PetsDetailView: View {
     let pet: PetsPet
     private enum DetailSheet: String, Identifiable {
-        case edit, entry, task
+        case edit, entry, task, weight
         var id: String { rawValue }
     }
 
@@ -119,6 +127,7 @@ struct PetsDetailView: View {
                 HStack(spacing: 12) {
                     quickButton("💸", "Трата") { sheet = .entry }
                     quickButton("🩺", "Что сделать") { sheet = .task }
+                    quickButton("⚖️", "Вес", tint: .red) { sheet = .weight }
                 }
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
@@ -126,6 +135,13 @@ struct PetsDetailView: View {
             Section {
                 NavigationLink { PetsTasksView(pet: pet) } label: {
                     Label("Здоровье и дела", systemImage: "cross.case")
+                }
+                NavigationLink { PetsWeightHistoryView(pet: pet) } label: {
+                    HStack {
+                        Label("Вес", systemImage: "scalemass")
+                        Spacer()
+                        if pet.weightKg > 0 { Text(PetsWeightStore.text(pet.weightKg)).foregroundStyle(.secondary) }
+                    }
                 }
                 NavigationLink { PetsSpendingView(pet: pet) } label: {
                     HStack {
@@ -163,6 +179,7 @@ struct PetsDetailView: View {
             case .edit: PetsFormView(pet: pet)
             case .entry: PetsEntryFormView(pet: pet, entry: nil)
             case .task: PetsTaskFormView(pet: pet, task: nil)
+            case .weight: PetsWeightFormView(pet: pet, entry: nil)
             }
         }
     }
@@ -212,18 +229,18 @@ struct PetsDetailView: View {
     }
 
     /// Аккуратная кнопка: маленький эмодзи и текст по центру.
-    private func quickButton(_ emoji: String, _ title: String, action: @escaping () -> Void) -> some View {
+    private func quickButton(_ emoji: String, _ title: String, tint: Color = .pink, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 6) {
                 Text(emoji).font(.subheadline)
                 Text(title).font(.subheadline.weight(.semibold))
             }
             .frame(maxWidth: .infinity, minHeight: 40)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.pink.opacity(0.18)))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(tint.opacity(tint == .red ? 0.9 : 0.18)))
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.borderless)
-        .foregroundStyle(.primary)
+        .foregroundStyle(tint == .red ? Color.white : Color.primary)
     }
 }
 
