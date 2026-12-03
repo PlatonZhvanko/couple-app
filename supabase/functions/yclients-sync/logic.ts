@@ -170,6 +170,7 @@ function olimpicStatus(rec: Json): string {
 // Групповые события (турниры, группы): только чтение. Как в боте тренерских расписаний:
 // список событий за период (API v2), а корт и ресурсы берём из карточки каждого события (API v1).
 let groupsNote = "";
+let groupsOk = false; // список групповых загружен целиком (иначе пропавшие не отменяем)
 async function ycGroups(start: string, end: string): Promise<Json[]> {
   const id = env("YCLIENTS_COMPANY_ID");
   try {
@@ -179,7 +180,7 @@ async function ycGroups(start: string, end: string): Promise<Json[]> {
     const r = await fetch(url, { headers: ycHeaders() });
     if (!r.ok) throw new Error(`список ${r.status}`);
     const list: Json[] = (await r.json()).data ?? [];
-    const ids = list.map((x) => x.id).slice(0, 400);
+    const ids = list.map((x) => x.id).slice(0, 1500);
     const out: Json[] = [];
     let failed = 0;
     for (let i = 0; i < ids.length; i += 8) {
@@ -191,9 +192,11 @@ async function ycGroups(start: string, end: string): Promise<Json[]> {
       }));
       for (const a of part) if (a && !a.is_deleted) out.push(a);
     }
+    groupsOk = failed === 0 && list.length <= 1500;
     groupsNote = `групповых ${out.length} из ${list.length}${failed ? `, не открылось ${failed}` : ""}`;
     return out;
   } catch (e) {
+    groupsOk = false;
     groupsNote = `групповые не загрузились (${(e as Error).message})`;
     return [];
   }
@@ -291,8 +294,10 @@ async function olimpicLive(ymd: string): Promise<string> {
 }
 
 async function syncOlimpic(all: Json[], supa: ReturnType<typeof db>, coupleId: string, now: string,
-                           rows: Json[], startDay: Date): Promise<string> {
-  const { courts, perDay } = buildOlimpic(all, await nastyaIdOrNull(), await ycGroups(mskYmd(startDay), mskYmd(new Date(startDay.getTime() + 14 * 86400000))));
+                           rows: Json[], startDay: Date, groups: Json[]): Promise<string> {
+  const limit = mskYmd(new Date(startDay.getTime() + 14 * 86400000));
+  const { courts, perDay } = buildOlimpic(all, await nastyaIdOrNull(),
+    groups.filter((g) => String(g.date ?? "").slice(0, 10) <= limit));
 
   const existing = new Map<string, Json>();
   for (const r of await supa.get("records", "select=id,payload,deleted_at&kind=eq.planner.olimpic_day")) existing.set(r.id, r);
@@ -333,6 +338,16 @@ async function sync(): Promise<string> {
     !isExcluded(r.client?.display_name || r.client?.name || "", excluded)
   );
 
+  // Групповые события Насти (ресурс «Новик Анастасия»): обычный список записей их не содержит.
+  const allGroups = await ycGroups(ymd(startDay), ymd(endDay));
+  for (const a of allGroups) {
+    const g = groupAsRecord(a);
+    if (!g || !g.resource_instances.some((i: Json) => i.id === resourceId || norm(String(i.title ?? i.name ?? "")) === norm(RESOURCE_TITLE))) continue;
+    if (isExcluded(String(g.client.name ?? ""), excluded)) continue;
+    g.fromGroup = true;
+    fetched.push(g);
+  }
+
   const supa = db();
   const members = await supa.get("couple_members", `select=couple_id&role=eq.${MEMBER}`);
   if (!members.length) throw new Error("В базе нет участника «partner»");
@@ -361,7 +376,7 @@ async function sync(): Promise<string> {
   const clientIds = new Map<number, string>();
   for (const rec of fetched) {
     const c = rec.client ?? {};
-    if (!c.id || clientIds.has(c.id)) continue;
+    if (!c.id || rec.fromGroup || clientIds.has(c.id)) continue;
     const detId = await uuid5(`client:${c.id}`);
     const phone: string = c.phone ?? "";
     const cname: string = c.display_name || c.name || "Клиент YClients";
@@ -397,7 +412,7 @@ async function sync(): Promise<string> {
     let before: Json = {};
     if (!old) {
       payload = {
-        title: client.display_name || client.name || "Запись YClients",
+        title: client.display_name || client.name || (rec.fromGroup ? "Групповое событие" : "Запись YClients"),
         notes: court, start: iso(begin), end: iso(finish), isAllDay: false,
         scope: MEMBER, category: "personal", repeatRule: "none",
         reminderMinutes: 60, createdBy: MEMBER, createdAt: now,
@@ -423,6 +438,7 @@ async function sync(): Promise<string> {
       }
     }
     if (client.id != null) payload.ycClientId = client.id;
+    if (rec.fromGroup) payload.ycGroup = true;
     applyNoShow(payload, rec, begin);
     if (old && sameJson(payload, before)) continue;
     rows.push({ id: rid, couple_id: coupleId, kind: "planner.event", updated_at: now, deleted_at: null, payload });
@@ -432,7 +448,7 @@ async function sync(): Promise<string> {
   const windowStart = iso(startDay);
   for (const [rid, old] of existing) {
     const p: Json = old.payload ?? {};
-    if (old.kind === "planner.event" && p.source === "yclients" && !seen.has(rid) && !old.deleted_at &&
+    if (old.kind === "planner.event" && p.source === "yclients" && !seen.has(rid) && !old.deleted_at && !(p.ycGroup && !groupsOk) &&
         !p.statuses && !p.partnerStatuses && (p.start ?? "") >= windowStart) {
       const key = dayKey(new Date(p.start));
       const keys = String(p.cancelledDays ?? "").split(",").filter(Boolean);
@@ -452,7 +468,7 @@ async function sync(): Promise<string> {
 
   let olimpic = "";
   try {
-    olimpic = await syncOlimpic(allRecords, supa, coupleId, now, rows, startDay);
+    olimpic = await syncOlimpic(allRecords, supa, coupleId, now, rows, startDay, allGroups);
   } catch (e) {
     olimpic = `Олимпик: ошибка ${(e as Error).message}`; // не ломаем синхронизацию Насти
   }
