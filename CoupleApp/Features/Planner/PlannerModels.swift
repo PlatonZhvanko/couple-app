@@ -207,6 +207,8 @@ final class PlannerEvent: SyncableModel {
         var source: String?
         /// Запрос подтверждения корта в iClients (Настя). Нет в старых записях.
         var courtAsk: Bool?
+        /// Запись YClients с двумя ресурсами (Новик и Жванко): совместная, алая у обоих.
+        var ycJoint: Bool?
     }
 
     static let recordKind = "planner.event"
@@ -257,6 +259,8 @@ final class PlannerEvent: SyncableModel {
     var source: String? = nil
     /// Ждём подтверждения корта в iClients: запись горит белым, пока там не появится такая же.
     var courtAsk: Bool = false
+    /// Совместная запись YClients (два ресурса): алая, с сердцем.
+    var ycJoint: Bool = false
     /// Статусы по дням (сделано / не сделано / перенесено).
     var statusRaw: String = ""
     /// Тип дела из базы («Тренировка», «Закупка»). Пусто — разовое дело.
@@ -287,7 +291,8 @@ final class PlannerEvent: SyncableModel {
             partnerMoneyType: partnerMoneyType.isEmpty ? nil : partnerMoneyType,
             partnerStatuses: partnerStatusRaw.isEmpty ? nil : partnerStatusRaw,
             source: source,
-            courtAsk: courtAsk ? true : nil
+            courtAsk: courtAsk ? true : nil,
+            ycJoint: ycJoint ? true : nil
         )
     }
 
@@ -322,9 +327,15 @@ final class PlannerEvent: SyncableModel {
         partnerStatusRaw = payload.partnerStatuses ?? ""
         source = payload.source
         courtAsk = payload.courtAsk ?? false
+        ycJoint = payload.ycJoint ?? false
     }
 
     var isFromYClients: Bool { source == "yclients" }
+    /// Совместная запись YClients: есть оба ресурса.
+    var isYCJoint: Bool { source == "yclients" && ycJoint }
+
+    /// Алый яркий розовый для совместных записей YClients.
+    static let jointColor = Color(red: 1.0, green: 0.12, blue: 0.38)
 
     var scopeValue: PlannerScope { PlannerScope(rawValue: scope) ?? .shared }
     var repeatWeekdays: [Int] {

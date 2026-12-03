@@ -1,9 +1,11 @@
+"use strict";
 // Синхронизация записей Насти из YClients в приложение «Вдвоём».
 // Логика синхронизации. Её собирает в logic.js (см. build.sh) и запускает загрузчик index.ts.
 // Секреты YClients берутся из настроек функции, в коде их нет.
 const API_BASE = "https://api.yclients.com/api/v1";
 const PAGE = 100;
 const RESOURCE_TITLE = "Новик Анастасия";
+const OWNER_RESOURCE_TITLE = "Жванко Платон"; // ресурс Платони: его записи идут в планер owner
 const MEMBER = "partner";
 const SCHEMA_VERSION = 2;
 const NS = "6f1c2b0e-5a3d-4c57-9a52-1c1e5a7d0001";
@@ -104,18 +106,36 @@ async function ycRecords(start, end) {
             return out;
     }
 }
-async function resourceInstanceId() {
+async function findResourceIds(title) {
     const body = await ycGet(`/resources/${env("YCLIENTS_COMPANY_ID")}`);
     const found = [];
     for (const res of body.data ?? []) {
         for (const inst of res.instances ?? []) {
-            if ((inst.title ?? "").trim() === RESOURCE_TITLE)
+            if ((inst.title ?? "").trim() === title)
                 found.push(inst.id);
         }
     }
+    return found;
+}
+async function resourceInstanceId() {
+    const found = await findResourceIds(RESOURCE_TITLE);
     if (found.length !== 1)
         throw new Error(`Ресурс «${RESOURCE_TITLE}» найден ${found.length} раз, ожидался один`);
     return found[0];
+}
+// Ресурс Платони: если не нашёлся, ищем по названию в записях.
+async function zhvankoIdOrNull() {
+    try {
+        const found = await findResourceIds(OWNER_RESOURCE_TITLE);
+        return found.length === 1 ? found[0] : null;
+    }
+    catch {
+        return null;
+    }
+}
+// Есть ли у записи ресурс (по номеру или по названию).
+function hasResource(r, id, title) {
+    return (r.resource_instances ?? []).some((i) => (id !== null && i.id === id) || norm(String(i.title ?? i.name ?? "")) === norm(title));
 }
 function db() {
     const base = env("SUPABASE_URL").replace(/\/$/, "") + "/rest/v1";
@@ -230,7 +250,7 @@ async function nastyaIdOrNull() {
     }
 }
 // Разбор записей журнала в корты и брони по дням.
-function buildOlimpic(all, nastyaId, groups = []) {
+function buildOlimpic(all, nastyaId, zhvankoId, groups = []) {
     // «Администратор» — не корт: его записи и события не показываем ни при каких условиях.
     const isAdminText = (t) => /админ/i.test(String(t ?? ""));
     const staffNames = new Map();
@@ -285,7 +305,9 @@ function buildOlimpic(all, nastyaId, groups = []) {
             id: r.id, court: r.staff.id, client, start: iso(begin), length: r.seance_length || 3600,
             status: r.group ? "group" : olimpicStatus(r), service: services,
             group: !!r.group, count: r.records_count ?? 0,
-            nastya: (r.resource_instances ?? []).some((i) => (nastyaId !== null && i.id === nastyaId) || norm(String(i.title ?? i.name ?? "")) === norm(RESOURCE_TITLE)),
+            nastya: hasResource(r, nastyaId, RESOURCE_TITLE),
+            // Поле только когда ресурс Платони есть: старые дни в базе не меняются.
+            ...(hasResource(r, zhvankoId, OWNER_RESOURCE_TITLE) ? { zhvanko: true } : {}),
         });
         perDay.set(day, list);
     }
@@ -301,12 +323,12 @@ async function olimpicLive(ymd) {
     const d = new Date(`${ymd}T00:00:00Z`);
     const from = new Date(d.getTime() - 86400000).toISOString().slice(0, 10);
     const to = new Date(d.getTime() + 86400000).toISOString().slice(0, 10);
-    const { courts, perDay } = buildOlimpic(await ycRecords(from, to), await nastyaIdOrNull(), await ycGroups(from, to));
+    const { courts, perDay } = buildOlimpic(await ycRecords(from, to), await nastyaIdOrNull(), await zhvankoIdOrNull(), await ycGroups(from, to));
     return JSON.stringify({ day: ymd, courts, bookings: perDay.get(ymd) ?? [], debug: groupsNote });
 }
 async function syncOlimpic(all, supa, coupleId, now, rows, startDay, groups) {
     const limit = mskYmd(new Date(startDay.getTime() + 14 * 86400000));
-    const { courts, perDay } = buildOlimpic(all, await nastyaIdOrNull(), groups.filter((g) => String(g.date ?? "").slice(0, 10) <= limit));
+    const { courts, perDay } = buildOlimpic(all, await nastyaIdOrNull(), await zhvankoIdOrNull(), groups.filter((g) => String(g.date ?? "").slice(0, 10) <= limit));
     const existing = new Map();
     for (const r of await supa.get("records", "select=id,payload,deleted_at&kind=eq.planner.olimpic_day"))
         existing.set(r.id, r);
@@ -342,14 +364,20 @@ async function sync() {
     const ymd = (d) => d.toISOString().slice(0, 10);
     const resourceId = await resourceInstanceId();
     const allRecords = await ycRecords(ymd(startDay), ymd(endDay));
-    const fetched = allRecords.filter((r) => !r.deleted && !r.activity_id &&
-        (r.resource_instances ?? []).some((i) => i.id === resourceId) &&
+    const zhvankoId = await zhvankoIdOrNull();
+    // Каждой записи ставим пометки: чья она (Настя: ycPartner, Платоня: ycOwner).
+    const mark = (r) => {
+        r.ycPartner = hasResource(r, resourceId, RESOURCE_TITLE);
+        r.ycOwner = hasResource(r, zhvankoId, OWNER_RESOURCE_TITLE);
+        return r.ycPartner || r.ycOwner;
+    };
+    const fetched = allRecords.filter((r) => !r.deleted && !r.activity_id && mark(r) &&
         !isExcluded(r.client?.display_name || r.client?.name || "", excluded));
     // Групповые события Насти (ресурс «Новик Анастасия»): обычный список записей их не содержит.
     const allGroups = await ycGroups(ymd(startDay), ymd(endDay));
     for (const a of allGroups) {
         const g = groupAsRecord(a);
-        if (!g || !g.resource_instances.some((i) => i.id === resourceId || norm(String(i.title ?? i.name ?? "")) === norm(RESOURCE_TITLE)))
+        if (!g || !mark(g))
             continue;
         if (isExcluded(String(g.client.name ?? ""), excluded))
             continue;
@@ -383,7 +411,7 @@ async function sync() {
     const clientIds = new Map();
     for (const rec of fetched) {
         const c = rec.client ?? {};
-        if (!c.id || rec.fromGroup || clientIds.has(c.id))
+        if (!c.id || rec.fromGroup || !rec.ycPartner || clientIds.has(c.id))
             continue;
         const detId = await uuid5(`client:${c.id}`);
         const phone = c.phone ?? "";
@@ -408,56 +436,68 @@ async function sync() {
     // --- записи планера ---
     const seen = new Set();
     for (const rec of fetched) {
-        const rid = await uuid5(`event:${rec.id}`);
-        seen.add(rid);
-        const begin = new Date(rec.datetime);
-        const finish = new Date(begin.getTime() + (rec.seance_length || 3600) * 1000);
-        const client = rec.client ?? {};
-        const clientUuid = clientIds.get(client.id);
-        const services = (rec.services ?? []).map((s) => s.title).filter(Boolean).join(", ");
-        const court = String(rec.staff?.name ?? "").trim() || services;
-        const old = existing.get(rid);
-        // Запись удалена в планере (корзина): это «надгробие», обратно её не возвращаем никогда.
-        if (old?.deleted_at)
-            continue;
-        let payload;
-        let before = {};
-        if (!old) {
-            payload = {
-                title: client.display_name || client.name || (rec.fromGroup ? "Групповое событие" : "Запись YClients"),
-                notes: court, start: iso(begin), end: iso(finish), isAllDay: false,
-                scope: MEMBER, category: "personal", repeatRule: "none",
-                reminderMinutes: 60, createdBy: MEMBER, createdAt: now,
-                participantIDs: clientUuid ? [clientUuid.toUpperCase()] : [],
-                isPrivate: false, repeatInterval: 1, source: "yclients", v: SCHEMA_VERSION,
-            };
-        }
-        else {
-            // Меняем только время и корт: остальное (оплата, статусы, заметки) ведёт Настя.
-            payload = { ...(old.payload ?? {}) };
-            before = { ...payload };
-            payload.start = iso(begin);
-            payload.end = iso(finish);
-            payload.notes = court;
-            payload.v = SCHEMA_VERSION;
-            // В записи YClients заменили клиента (тот же слот, другой клиент): обновляем клиента в планере.
-            const ycName = client.display_name || client.name || "";
-            const swapped = payload.ycClientId != null
-                ? payload.ycClientId !== client.id
-                : !!ycName && nameKey(String(payload.title ?? "")) !== nameKey(ycName);
-            if (swapped && ycName) {
-                payload.title = ycName;
-                payload.participantIDs = clientUuid ? [clientUuid.toUpperCase()] : [];
+        // Запись Насти (ресурс «Новик») и запись Платони (ресурс «Жванко»): у каждого своя копия в личном планере.
+        // Если ресурсы оба, копии «совместные» (ycJoint): алые у обоих.
+        const joint = !!rec.ycPartner && !!rec.ycOwner;
+        for (const member of ["partner", "owner"]) {
+            if (member === "partner" ? !rec.ycPartner : !rec.ycOwner)
+                continue;
+            const rid = await uuid5(member === "partner" ? `event:${rec.id}` : `event:owner:${rec.id}`);
+            seen.add(rid);
+            const begin = new Date(rec.datetime);
+            const finish = new Date(begin.getTime() + (rec.seance_length || 3600) * 1000);
+            const client = rec.client ?? {};
+            const clientUuid = member === "partner" ? clientIds.get(client.id) : undefined;
+            const services = (rec.services ?? []).map((s) => s.title).filter(Boolean).join(", ");
+            const court = String(rec.staff?.name ?? "").trim() || services;
+            const old = existing.get(rid);
+            // Запись удалена в планере (корзина): это «надгробие», обратно её не возвращаем никогда.
+            if (old?.deleted_at)
+                continue;
+            let payload;
+            let before = {};
+            if (!old) {
+                payload = {
+                    title: client.display_name || client.name || (rec.fromGroup ? "Групповое событие" : "Запись YClients"),
+                    notes: court, start: iso(begin), end: iso(finish), isAllDay: false,
+                    scope: member, category: "personal", repeatRule: "none",
+                    reminderMinutes: 60, createdBy: member, createdAt: now,
+                    participantIDs: clientUuid ? [clientUuid.toUpperCase()] : [],
+                    isPrivate: false, repeatInterval: 1, source: "yclients", v: SCHEMA_VERSION,
+                };
             }
+            else {
+                // Меняем только время и корт: остальное (оплата, статусы, заметки) ведёт Настя.
+                payload = { ...(old.payload ?? {}) };
+                before = { ...payload };
+                payload.start = iso(begin);
+                payload.end = iso(finish);
+                payload.notes = court;
+                payload.v = SCHEMA_VERSION;
+                // В записи YClients заменили клиента (тот же слот, другой клиент): обновляем клиента в планере.
+                const ycName = client.display_name || client.name || "";
+                const swapped = payload.ycClientId != null
+                    ? payload.ycClientId !== client.id
+                    : !!ycName && nameKey(String(payload.title ?? "")) !== nameKey(ycName);
+                if (swapped && ycName) {
+                    payload.title = ycName;
+                    payload.participantIDs = clientUuid ? [clientUuid.toUpperCase()] : [];
+                }
+            }
+            if (client.id != null)
+                payload.ycClientId = client.id;
+            if (rec.fromGroup)
+                payload.ycGroup = true;
+            // Метка «совместная» ставится и старым записям, и снимается, если второй ресурс убрали.
+            if (joint)
+                payload.ycJoint = true;
+            else
+                delete payload.ycJoint;
+            applyNoShow(payload, rec, begin);
+            if (old && sameJson(payload, before))
+                continue;
+            rows.push({ id: rid, couple_id: coupleId, kind: "planner.event", updated_at: now, deleted_at: null, payload });
         }
-        if (client.id != null)
-            payload.ycClientId = client.id;
-        if (rec.fromGroup)
-            payload.ycGroup = true;
-        applyNoShow(payload, rec, begin);
-        if (old && sameJson(payload, before))
-            continue;
-        rows.push({ id: rid, couple_id: coupleId, kind: "planner.event", updated_at: now, deleted_at: null, payload });
     }
     // Запись пропала из журнала: отменяем занятие, если Настя не отметила статус.
     const windowStart = iso(startDay);

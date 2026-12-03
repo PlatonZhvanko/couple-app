@@ -5,6 +5,7 @@
 const API_BASE = "https://api.yclients.com/api/v1";
 const PAGE = 100;
 const RESOURCE_TITLE = "Новик Анастасия";
+const OWNER_RESOURCE_TITLE = "Жванко Платон"; // ресурс Платони: его записи идут в планер owner
 const MEMBER = "partner";
 const SCHEMA_VERSION = 2;
 const NS = "6f1c2b0e-5a3d-4c57-9a52-1c1e5a7d0001";
@@ -115,16 +116,35 @@ async function ycRecords(start: string, end: string): Promise<Json[]> {
   }
 }
 
-async function resourceInstanceId(): Promise<number> {
+async function findResourceIds(title: string): Promise<number[]> {
   const body = await ycGet(`/resources/${env("YCLIENTS_COMPANY_ID")}`);
   const found: number[] = [];
   for (const res of body.data ?? []) {
     for (const inst of res.instances ?? []) {
-      if ((inst.title ?? "").trim() === RESOURCE_TITLE) found.push(inst.id);
+      if ((inst.title ?? "").trim() === title) found.push(inst.id);
     }
   }
+  return found;
+}
+
+async function resourceInstanceId(): Promise<number> {
+  const found = await findResourceIds(RESOURCE_TITLE);
   if (found.length !== 1) throw new Error(`Ресурс «${RESOURCE_TITLE}» найден ${found.length} раз, ожидался один`);
   return found[0];
+}
+
+// Ресурс Платони: если не нашёлся, ищем по названию в записях.
+async function zhvankoIdOrNull(): Promise<number | null> {
+  try {
+    const found = await findResourceIds(OWNER_RESOURCE_TITLE);
+    return found.length === 1 ? found[0] : null;
+  } catch { return null; }
+}
+
+// Есть ли у записи ресурс (по номеру или по названию).
+function hasResource(r: Json, id: number | null, title: string): boolean {
+  return (r.resource_instances ?? []).some((i: Json) =>
+    (id !== null && i.id === id) || norm(String(i.title ?? i.name ?? "")) === norm(title));
 }
 
 function db() {
@@ -224,7 +244,7 @@ async function nastyaIdOrNull(): Promise<number | null> {
 }
 
 // Разбор записей журнала в корты и брони по дням.
-function buildOlimpic(all: Json[], nastyaId: number | null, groups: Json[] = []) {
+function buildOlimpic(all: Json[], nastyaId: number | null, zhvankoId: number | null, groups: Json[] = []) {
   // «Администратор» — не корт: его записи и события не показываем ни при каких условиях.
   const isAdminText = (t: unknown) => /админ/i.test(String(t ?? ""));
   const staffNames = new Map<number, string>();
@@ -273,8 +293,9 @@ function buildOlimpic(all: Json[], nastyaId: number | null, groups: Json[] = [])
       id: r.id, court: r.staff.id, client, start: iso(begin), length: r.seance_length || 3600,
       status: r.group ? "group" : olimpicStatus(r), service: services,
       group: !!r.group, count: r.records_count ?? 0,
-      nastya: (r.resource_instances ?? []).some((i: Json) =>
-        (nastyaId !== null && i.id === nastyaId) || norm(String(i.title ?? i.name ?? "")) === norm(RESOURCE_TITLE)),
+      nastya: hasResource(r, nastyaId, RESOURCE_TITLE),
+      // Поле только когда ресурс Платони есть: старые дни в базе не меняются.
+      ...(hasResource(r, zhvankoId, OWNER_RESOURCE_TITLE) ? { zhvanko: true } : {}),
     });
     perDay.set(day, list);
   }
@@ -289,14 +310,14 @@ async function olimpicLive(ymd: string): Promise<string> {
   const d = new Date(`${ymd}T00:00:00Z`);
   const from = new Date(d.getTime() - 86400000).toISOString().slice(0, 10);
   const to = new Date(d.getTime() + 86400000).toISOString().slice(0, 10);
-  const { courts, perDay } = buildOlimpic(await ycRecords(from, to), await nastyaIdOrNull(), await ycGroups(from, to));
+  const { courts, perDay } = buildOlimpic(await ycRecords(from, to), await nastyaIdOrNull(), await zhvankoIdOrNull(), await ycGroups(from, to));
   return JSON.stringify({ day: ymd, courts, bookings: perDay.get(ymd) ?? [], debug: groupsNote });
 }
 
 async function syncOlimpic(all: Json[], supa: ReturnType<typeof db>, coupleId: string, now: string,
                            rows: Json[], startDay: Date, groups: Json[]): Promise<string> {
   const limit = mskYmd(new Date(startDay.getTime() + 14 * 86400000));
-  const { courts, perDay } = buildOlimpic(all, await nastyaIdOrNull(),
+  const { courts, perDay } = buildOlimpic(all, await nastyaIdOrNull(), await zhvankoIdOrNull(),
     groups.filter((g) => String(g.date ?? "").slice(0, 10) <= limit));
 
   const existing = new Map<string, Json>();
@@ -332,9 +353,15 @@ async function sync(): Promise<string> {
 
   const resourceId = await resourceInstanceId();
   const allRecords = await ycRecords(ymd(startDay), ymd(endDay));
+  const zhvankoId = await zhvankoIdOrNull();
+  // Каждой записи ставим пометки: чья она (Настя: ycPartner, Платоня: ycOwner).
+  const mark = (r: Json) => {
+    r.ycPartner = hasResource(r, resourceId, RESOURCE_TITLE);
+    r.ycOwner = hasResource(r, zhvankoId, OWNER_RESOURCE_TITLE);
+    return r.ycPartner || r.ycOwner;
+  };
   const fetched = allRecords.filter((r) =>
-    !r.deleted && !r.activity_id &&
-    (r.resource_instances ?? []).some((i: Json) => i.id === resourceId) &&
+    !r.deleted && !r.activity_id && mark(r) &&
     !isExcluded(r.client?.display_name || r.client?.name || "", excluded)
   );
 
@@ -342,7 +369,7 @@ async function sync(): Promise<string> {
   const allGroups = await ycGroups(ymd(startDay), ymd(endDay));
   for (const a of allGroups) {
     const g = groupAsRecord(a);
-    if (!g || !g.resource_instances.some((i: Json) => i.id === resourceId || norm(String(i.title ?? i.name ?? "")) === norm(RESOURCE_TITLE))) continue;
+    if (!g || !mark(g)) continue;
     if (isExcluded(String(g.client.name ?? ""), excluded)) continue;
     g.fromGroup = true;
     fetched.push(g);
@@ -376,7 +403,7 @@ async function sync(): Promise<string> {
   const clientIds = new Map<number, string>();
   for (const rec of fetched) {
     const c = rec.client ?? {};
-    if (!c.id || rec.fromGroup || clientIds.has(c.id)) continue;
+    if (!c.id || rec.fromGroup || !rec.ycPartner || clientIds.has(c.id)) continue;
     const detId = await uuid5(`client:${c.id}`);
     const phone: string = c.phone ?? "";
     const cname: string = c.display_name || c.name || "Клиент YClients";
@@ -397,12 +424,17 @@ async function sync(): Promise<string> {
   // --- записи планера ---
   const seen = new Set<string>();
   for (const rec of fetched) {
-    const rid = await uuid5(`event:${rec.id}`);
+   // Запись Насти (ресурс «Новик») и запись Платони (ресурс «Жванко»): у каждого своя копия в личном планере.
+   // Если ресурсы оба, копии «совместные» (ycJoint): алые у обоих.
+   const joint = !!rec.ycPartner && !!rec.ycOwner;
+   for (const member of ["partner", "owner"]) {
+    if (member === "partner" ? !rec.ycPartner : !rec.ycOwner) continue;
+    const rid = await uuid5(member === "partner" ? `event:${rec.id}` : `event:owner:${rec.id}`);
     seen.add(rid);
     const begin = new Date(rec.datetime);
     const finish = new Date(begin.getTime() + (rec.seance_length || 3600) * 1000);
     const client = rec.client ?? {};
-    const clientUuid = clientIds.get(client.id);
+    const clientUuid = member === "partner" ? clientIds.get(client.id) : undefined;
     const services = (rec.services ?? []).map((s: Json) => s.title).filter(Boolean).join(", ");
     const court = String(rec.staff?.name ?? "").trim() || services;
     const old = existing.get(rid);
@@ -414,8 +446,8 @@ async function sync(): Promise<string> {
       payload = {
         title: client.display_name || client.name || (rec.fromGroup ? "Групповое событие" : "Запись YClients"),
         notes: court, start: iso(begin), end: iso(finish), isAllDay: false,
-        scope: MEMBER, category: "personal", repeatRule: "none",
-        reminderMinutes: 60, createdBy: MEMBER, createdAt: now,
+        scope: member, category: "personal", repeatRule: "none",
+        reminderMinutes: 60, createdBy: member, createdAt: now,
         participantIDs: clientUuid ? [clientUuid.toUpperCase()] : [],
         isPrivate: false, repeatInterval: 1, source: "yclients", v: SCHEMA_VERSION,
       };
@@ -439,9 +471,12 @@ async function sync(): Promise<string> {
     }
     if (client.id != null) payload.ycClientId = client.id;
     if (rec.fromGroup) payload.ycGroup = true;
+    // Метка «совместная» ставится и старым записям, и снимается, если второй ресурс убрали.
+    if (joint) payload.ycJoint = true; else delete payload.ycJoint;
     applyNoShow(payload, rec, begin);
     if (old && sameJson(payload, before)) continue;
     rows.push({ id: rid, couple_id: coupleId, kind: "planner.event", updated_at: now, deleted_at: null, payload });
+   }
   }
 
   // Запись пропала из журнала: отменяем занятие, если Настя не отметила статус.
