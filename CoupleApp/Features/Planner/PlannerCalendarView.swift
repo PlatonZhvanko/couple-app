@@ -969,6 +969,7 @@ struct PlannerEventRow: View {
             if let symbol = badge.symbol, ![.cancelled, .fineUnpaid, .finePaid].contains(badge) {
                 Text(symbol)
             }
+            if event.isYCJoint { Text("❤️") }
             Text(event.scopeValue.title(account))
                 .font(.caption2.weight(.semibold))
                 .padding(.horizontal, 8)
@@ -980,7 +981,7 @@ struct PlannerEventRow: View {
             Group {
                 if event.isFromYClients || court == .confirmed {
                     // Записи YClients: прозрачный жёлтый фон с обводкой (подтверждённый корт: оранжевый).
-                    let tint = court == .confirmed ? courtColor : Color.yellow
+                    let tint = court == .confirmed ? courtColor : (event.isYCJoint ? PlannerEvent.jointColor : Color.yellow)
                     RoundedRectangle(cornerRadius: 12).fill(tint.opacity(court == .confirmed ? 0.45 : 0.25))
                         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(tint))
                 } else if court == .request {

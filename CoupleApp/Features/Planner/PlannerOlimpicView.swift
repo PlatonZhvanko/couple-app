@@ -115,6 +115,9 @@ struct PlannerOlimpicView: View {
     /// Основной цвет блока (для заливки, обводки и значка статуса).
     private func fillColor(_ b: PlannerOlimpicDay.Booking) -> Color {
         if b.status == "noshow" { return Color(red: 0.95, green: 0.25, blue: 0.30) }
+        // Оба ресурса: алый; только Жванко: розовый; только Новик: жёлтый.
+        if b.nastya == true && b.zhvanko == true { return Color(red: 1.0, green: 0.12, blue: 0.38) }
+        if b.zhvanko == true { return Color(red: 1.0, green: 0.50, blue: 0.75) }
         if b.nastya == true { return Color(red: 1.0, green: 0.78, blue: 0.10) }
         // Групповые события: на падел-кортах — тёмно-синие, на остальных — тёмно-зелёные.
         if b.group == true {
@@ -122,6 +125,9 @@ struct PlannerOlimpicView: View {
         }
         return isPadel(b) ? Color(red: 0.20, green: 0.52, blue: 0.98) : Color(red: 0.13, green: 0.72, blue: 0.40)
     }
+
+    /// Запись одного из тренеров (Настя и/или Платоня): рисуется с обводкой и значком YClients.
+    private func isYC(_ b: PlannerOlimpicDay.Booking) -> Bool { b.nastya == true || b.zhvanko == true }
 
     private func statusName(_ status: String) -> String {
         switch status {
@@ -318,15 +324,19 @@ struct PlannerOlimpicView: View {
         .frame(width: width - 2, height: height, alignment: .topLeading)
         .background(
             RoundedRectangle(cornerRadius: 6)
-                .fill((gray ? Color.gray : fillColor(b)).opacity(gray ? 0.75 : (b.status == "noshow" && b.nastya != true ? 0.80 : 0.30)))
+                .fill((gray ? Color.gray : fillColor(b)).opacity(gray ? 0.75 : (b.status == "noshow" && !isYC(b) ? 0.80 : 0.30)))
                 .overlay {
                     // «Не пришёл» у обычных записей — плотный красный без обводки; у Настиных — прозрачный с обводкой и значком Y.
-                    if !gray && !(b.status == "noshow" && b.nastya != true) {
+                    if !gray && !(b.status == "noshow" && !isYC(b)) {
                         RoundedRectangle(cornerRadius: 6).strokeBorder(fillColor(b).opacity(0.9), lineWidth: 1)
                     }
                 }
         )
-        .overlay(alignment: .topTrailing) { if b.nastya == true { ClientsYClientsBadge(size: 9).padding(1) } }
+        .overlay(alignment: .topTrailing) {
+            if b.zhvanko == true && b.nastya == true { Text("❤️").font(.system(size: 9)).padding(1) }
+            else if b.nastya == true { ClientsYClientsBadge(size: 9).padding(1) }
+        }
+        .overlay(alignment: .topLeading) { if b.zhvanko == true { ClientsYClientsBadge(size: 9).padding(1) } }
         .clipShape(RoundedRectangle(cornerRadius: 6))
         .padding(.horizontal, 1)
         .contentShape(Rectangle())

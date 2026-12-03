@@ -479,9 +479,10 @@ struct PlannerTimelineView: View {
         let narrow = block.columns > 1
         let isCancelled = [PlannerPayBadge.cancelled, .fineUnpaid, .finePaid].contains(block.badge)
         // У отменённого остаётся только большой знак запрета, маленький справа вверху не нужен.
+        let jointHeart: Bool = { if case .event(let e) = block.source { return e.isYCJoint && block.court != .confirmed } else { return false } }()
         let badgeSymbol: String? = isCancelled ? nil : (block.badgeOverride.map { $0.isEmpty ? nil : $0 } ?? block.badge.symbol)
         let leadingView: AnyView? = Self.leadingView(for: block)
-        let hasMark = badgeSymbol != nil || block.together || !block.emoji.isEmpty || !block.corner.isEmpty || leadingView != nil
+        let hasMark = badgeSymbol != nil || block.together || jointHeart || !block.emoji.isEmpty || !block.corner.isEmpty || leadingView != nil
         let topRow = hasMark && height >= 30
         let topInset: CGFloat = topRow ? 11 : 1
         let trailingInset: CGFloat = (hasMark && !topRow) ? 15 : 1
@@ -533,6 +534,7 @@ struct PlannerTimelineView: View {
         .overlay(alignment: .topTrailing) {
             HStack(spacing: 0) {
                 if !block.corner.isEmpty { Text(block.corner).font(.system(size: 10)) }
+                if jointHeart { Text("❤️").font(.system(size: 10)) }
                 if block.together { Text("💞").font(.system(size: 10)) }
                 if let symbol = badgeSymbol {
                     Text(symbol).font(.system(size: 11))
@@ -562,7 +564,7 @@ struct PlannerTimelineView: View {
                         if fromYClients {
                             // Записи YClients: прозрачный жёлтый фон с обводкой, как ремонты авто.
                             // Подтверждённый корт: то же, но цвета подтверждения (оранжевый).
-                            let tint = block.court == .confirmed ? block.color : Color.yellow
+                            let tint = block.court == .confirmed ? block.color : (event.isYCJoint ? PlannerEvent.jointColor : Color.yellow)
                             RoundedRectangle(cornerRadius: 6).fill(tint.opacity(block.court == .confirmed ? 0.5 : 0.35))
                                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(tint, lineWidth: block.court == .confirmed ? 2 : 1))
                         } else if block.court == .request {
