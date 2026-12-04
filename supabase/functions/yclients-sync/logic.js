@@ -249,6 +249,38 @@ async function nastyaIdOrNull() {
         return null;
     }
 }
+// Записи журнала с номером события: кто записан на какое групповое событие.
+function rostersOf(all) {
+    const rosters = new Map();
+    for (const r of all) {
+        if (r.deleted || !r.activity_id)
+            continue;
+        const nm = String(r.client?.display_name || r.client?.name || "").trim();
+        if (!nm)
+            continue;
+        const list = rosters.get(r.activity_id) ?? [];
+        if (!list.includes(nm))
+            list.push(nm);
+        rosters.set(r.activity_id, list);
+    }
+    return rosters;
+}
+// Имена записанных на групповое событие: из записей журнала с его номером и из самого события
+// (если YClients отдаёт клиентов там).
+function rosterOf(a, rosters) {
+    const names = new Set(rosters.get(Number(a.id)) ?? []);
+    for (const key of ["records", "clients", "attendees", "participants"]) {
+        const arr = a[key];
+        if (!Array.isArray(arr))
+            continue;
+        for (const x of arr) {
+            const nm = String(x?.client?.display_name ?? x?.client?.name ?? x?.display_name ?? x?.name ?? "").trim();
+            if (nm)
+                names.add(nm);
+        }
+    }
+    return [...names].sort((x, y) => x.localeCompare(y, "ru"));
+}
 // Разбор записей журнала в корты и брони по дням.
 function buildOlimpic(all, nastyaId, zhvankoId, groups = []) {
     // «Администратор» — не корт: его записи и события не показываем ни при каких условиях.
@@ -263,7 +295,13 @@ function buildOlimpic(all, nastyaId, zhvankoId, groups = []) {
             adminIds.add(id);
     // У групповых событий имя корта может не прийти: берём его по номеру из обычных записей.
     // Событие на неизвестном корте не показываем: на «нужных кортах» его быть не может.
-    const groupRecs = groups.map(groupAsRecord).filter((x) => !!x).filter((g) => {
+    const rosters = rostersOf(all);
+    const groupRecs = groups.map((a) => {
+        const g = groupAsRecord(a);
+        if (g)
+            g.ycNames = rosterOf(a, rosters);
+        return g;
+    }).filter((x) => !!x).filter((g) => {
         const name = String(g.staff.name ?? "").trim() || staffNames.get(g.staff.id) || "";
         if (!name)
             return false;
@@ -305,6 +343,7 @@ function buildOlimpic(all, nastyaId, zhvankoId, groups = []) {
             id: r.id, court: r.staff.id, client, start: iso(begin), length: r.seance_length || 3600,
             status: r.group ? "group" : olimpicStatus(r), service: services,
             group: !!r.group, count: r.records_count ?? 0,
+            ...(r.group && r.ycNames?.length ? { names: r.ycNames } : {}),
             nastya: hasResource(r, nastyaId, RESOURCE_TITLE),
             // Поле только когда ресурс Платони есть: старые дни в базе не меняются.
             ...(hasResource(r, zhvankoId, OWNER_RESOURCE_TITLE) ? { zhvanko: true } : {}),
@@ -376,18 +415,7 @@ async function sync() {
     // Групповые события Насти (ресурс «Новик Анастасия»): обычный список записей их не содержит.
     const allGroups = await ycGroups(ymd(startDay), ymd(endDay));
     // Кто записан на групповое событие: записи журнала с номером события (только чтение).
-    const rosters = new Map();
-    for (const r of allRecords) {
-        if (r.deleted || !r.activity_id)
-            continue;
-        const nm = String(r.client?.display_name || r.client?.name || "").trim();
-        if (!nm)
-            continue;
-        const list = rosters.get(r.activity_id) ?? [];
-        if (!list.includes(nm))
-            list.push(nm);
-        rosters.set(r.activity_id, list);
-    }
+    const rosters = rostersOf(allRecords);
     for (const a of allGroups) {
         const g = groupAsRecord(a);
         if (!g || !mark(g))
@@ -395,7 +423,7 @@ async function sync() {
         if (isExcluded(String(g.client.name ?? ""), excluded))
             continue;
         g.fromGroup = true;
-        g.ycClients = (rosters.get(Number(a.id)) ?? []).sort((x, y) => x.localeCompare(y, "ru"));
+        g.ycClients = rosterOf(a, rosters);
         fetched.push(g);
     }
     const supa = db();

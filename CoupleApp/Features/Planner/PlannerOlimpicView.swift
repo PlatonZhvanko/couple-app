@@ -399,6 +399,17 @@ struct PlannerOlimpicView: View {
             } else {
                 Label(statusName(b.status), systemImage: "circle.fill").foregroundStyle(fillColor(b))
             }
+            if b.group == true, let names = b.names, !names.isEmpty {
+                Text("Записаны в YClients: \(names.count)").font(.subheadline.weight(.semibold))
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(Array(names.enumerated()), id: \.offset) { _, name in
+                            Label(name, systemImage: "person")
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
             Text("Только просмотр: запись берётся из YClients.")
                 .font(.footnote).foregroundStyle(.secondary)
             Spacer()

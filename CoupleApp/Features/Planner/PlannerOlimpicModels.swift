@@ -31,6 +31,8 @@ final class PlannerOlimpicDay: SyncableModel {
         var group: Bool?
         /// Сколько записано (у группового события).
         var count: Int?
+        /// Кто записан на групповое событие (только просмотр).
+        var names: [String]?
     }
 
     struct Payload: Codable {
