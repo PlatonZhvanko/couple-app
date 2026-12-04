@@ -115,10 +115,10 @@ struct PlannerRecordView: View {
                         if isCancelled { finesSection } else { paymentsSection }
                     }
                     if event.isFromYClients { yclientsSection }
-                    if event.isFromYClients, !event.ycClientNames.isEmpty { ycRosterSection }
                     if let linkedRecord { courtConfirmedSection(linkedRecord) }
                     actionsSection
                 }
+                if showsYCRoster { ycRosterSection }
                 PlannerQuickNotes(event: event, canEdit: canEdit && !readOnly)
             }
             .navigationTitle("Запись")
@@ -262,6 +262,13 @@ struct PlannerRecordView: View {
                 Text("Max: номер копируется, вставьте его в поиск Max.")
             }
         }
+    }
+
+    /// Список записанных виден везде: у Платони в любом групповом событии YClients, у Насти
+    /// только если запись не слита подтверждением корта с её личной (там оплата по её клиентам).
+    private var showsYCRoster: Bool {
+        guard event.isFromYClients, !event.ycClientNames.isEmpty else { return false }
+        return isOwnerView || linkedRecord == nil
     }
 
     /// Простой список записанных в YClients (только чтение, без оплаты).

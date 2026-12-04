@@ -341,19 +341,26 @@ struct PlannerTimelineView: View {
 
             GeometryReader { geo in
                 ForEach(blocks) { block in
-                    let width = geo.size.width / CGFloat(block.columns)
+                    let overlayInset: CGFloat = block.isOverlay ? 10 : 0
+                    let width = (geo.size.width - overlayInset) / CGFloat(block.columns)
                     let blockHeight = max(height(of: block, slotHeight: slotHeight), 14)
                     let dragging = dragID == block.id
                     blockView(block, height: blockHeight, day: day, index: index, range: range,
                               slotHeight: slotHeight, columnWidth: columnWidth)
                         .frame(width: max(width - 2, 4), height: blockHeight)
+                        .brightness(block.isOverlay ? -0.08 : 0)
+                        .overlay {
+                            if block.isOverlay {
+                                RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.85), lineWidth: 1)
+                            }
+                        }
                         .scaleEffect(dragging ? 1.05 : 1)
-                        .shadow(color: .black.opacity(dragging ? 0.35 : 0), radius: 6)
+                        .shadow(color: .black.opacity(dragging ? 0.35 : (block.isOverlay ? 0.3 : 0)), radius: dragging ? 6 : 3)
                         .offset(
-                            x: width * CGFloat(block.column) + 1 + (dragging ? dragOffset.width : 0),
+                            x: overlayInset + width * CGFloat(block.column) + 1 + (dragging ? dragOffset.width : 0),
                             y: y(of: block.start, from: rangeStart, slotHeight: slotHeight) + (dragging ? dragOffset.height : 0)
                         )
-                        .zIndex(dragging ? 10 : 0)
+                        .zIndex(dragging ? 10 : (block.isOverlay ? 5 : 0))
                 }
             }
 
@@ -486,7 +493,7 @@ struct PlannerTimelineView: View {
         let topRow = hasMark && height >= 30
         let topInset: CGFloat = topRow ? 11 : 1
         let trailingInset: CGFloat = (hasMark && !topRow) ? 15 : 1
-        let textWidth = max(10, columnWidth / CGFloat(max(block.columns, 1)) - 6 - (trailingInset - 1))
+        let textWidth = max(10, (columnWidth - (block.isOverlay ? 10 : 0)) / CGFloat(max(block.columns, 1)) - 6 - (trailingInset - 1))
         let availHeight = max(6, height - topInset - 2)
         let maxFont: CGFloat = isDayMode ? 22 : 18
         let fit = Self.titleLayout(block.title, width: textWidth, height: availHeight, maxFont: maxFont)
@@ -699,33 +706,54 @@ struct PlannerTimelineView: View {
         }
         raw.sort { $0.start != $1.start ? $0.start < $1.start : $0.end > $1.end }
 
-        // Группы пересекающихся блоков делят ширину колонки.
-        var result: [PlannerTimelineBlock] = []
-        var group: [PlannerTimelineBlock] = []
-        var columnEnds: [Date] = []
-        var groupEnd = Date.distantPast
-
-        func flush() {
-            let count = max(columnEnds.count, 1)
-            result += group.map { var block = $0; block.columns = count; return block }
-            group = []
-            columnEnds = []
-        }
-
-        for var block in raw {
-            if block.start >= groupEnd { flush() }
-            if let free = columnEnds.firstIndex(where: { $0 <= block.start }) {
-                block.column = free
-                columnEnds[free] = block.end
-            } else {
-                block.column = columnEnds.count
-                columnEnds.append(block.end)
+        // Явно короткая запись (меньше половины длины той, на которую ложится) не делит большую
+        // на части, а стоит поверх неё накладкой. Близкие по длине (1,5 ч и 1 ч, 2 ч и 1 ч) делят ширину.
+        func duration(_ b: PlannerTimelineBlock) -> TimeInterval { b.end.timeIntervalSince(b.start) }
+        var overlayIDs = Set<String>()
+        for small in raw {
+            let shortLen = duration(small)
+            let underBig = raw.contains { big in
+                big.id != small.id && big.start < small.end && small.start < big.end
+                    && duration(big) > shortLen * 2 + 60
             }
-            group.append(block)
-            groupEnd = max(groupEnd, block.end)
+            if underBig { overlayIDs.insert(small.id) }
         }
-        flush()
-        return result
+
+        // Группы пересекающихся блоков делят ширину колонки.
+        func place(_ items: [PlannerTimelineBlock]) -> [PlannerTimelineBlock] {
+            var result: [PlannerTimelineBlock] = []
+            var group: [PlannerTimelineBlock] = []
+            var columnEnds: [Date] = []
+            var groupEnd = Date.distantPast
+
+            func flush() {
+                let count = max(columnEnds.count, 1)
+                result += group.map { var block = $0; block.columns = count; return block }
+                group = []
+                columnEnds = []
+            }
+
+            for var block in items {
+                if block.start >= groupEnd { flush() }
+                if let free = columnEnds.firstIndex(where: { $0 <= block.start }) {
+                    block.column = free
+                    columnEnds[free] = block.end
+                } else {
+                    block.column = columnEnds.count
+                    columnEnds.append(block.end)
+                }
+                group.append(block)
+                groupEnd = max(groupEnd, block.end)
+            }
+            flush()
+            return result
+        }
+
+        let base = place(raw.filter { !overlayIDs.contains($0.id) })
+        let over = place(raw.filter { overlayIDs.contains($0.id) }).map { b -> PlannerTimelineBlock in
+            var b = b; b.isOverlay = true; return b
+        }
+        return base + over
     }
 }
 
@@ -752,4 +780,6 @@ struct PlannerTimelineBlock: Identifiable {
     var badgeOverride: String? = nil
     var court: PlannerCourtState = .none
     var columns = 1
+    /// Короткая запись поверх явно более длинной: стоит накладкой, а не делит её блок.
+    var isOverlay = false
 }
