@@ -66,7 +66,9 @@ struct PlannerTimelineView: View {
     @State private var showFullDay = false
     @State private var dragID: String?
     @State private var dragDay: Date?
-    @State private var dragOffset: CGSize = .zero
+    /// Смещение блока при перетаскивании живёт в отдельном объекте: на каждый сдвиг мыши
+    /// перерисовывается только двигаемый блок, а не весь планер (раньше из-за этого всё тормозило).
+    @State private var dragState = PlannerDragState()
     /// Блок двигали: такой жест не считаем листанием.
     @State private var blockWasDragged = false
 
@@ -356,10 +358,11 @@ struct PlannerTimelineView: View {
                         }
                         .scaleEffect(dragging ? 1.05 : 1)
                         .shadow(color: .black.opacity(dragging ? 0.35 : (block.isOverlay ? 0.3 : 0)), radius: dragging ? 6 : 3)
-                        .offset(
-                            x: overlayInset + width * CGFloat(block.column) + 1 + (dragging ? dragOffset.width : 0),
-                            y: y(of: block.start, from: rangeStart, slotHeight: slotHeight) + (dragging ? dragOffset.height : 0)
-                        )
+                        .modifier(PlannerDragOffsetModifier(
+                            state: dragState, active: dragging,
+                            baseX: overlayInset + width * CGFloat(block.column) + 1,
+                            baseY: y(of: block.start, from: rangeStart, slotHeight: slotHeight)
+                        ))
                         .zIndex(dragging ? 10 : (block.isOverlay ? 5 : 0))
                 }
             }
@@ -636,21 +639,27 @@ struct PlannerTimelineView: View {
         range: Range<Int>, slotHeight: CGFloat, columnWidth: CGFloat,
         commit: @escaping (Date) -> Void
     ) -> some Gesture {
-        LongPressGesture(minimumDuration: 0.35)
+        #if targetEnvironment(macCatalyst)
+        // С мышью не нужно долго держать: блок «берётся» почти сразу.
+        let holdTime = 0.12
+        #else
+        let holdTime = 0.35
+        #endif
+        return LongPressGesture(minimumDuration: holdTime)
             .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("grid")))
             .onChanged { value in
                 if case .second(true, let drag?) = value {
-                    dragID = block.id
-                    blockWasDragged = true
-                    dragDay = days[index]
-                    dragOffset = drag.translation
+                    if dragID != block.id { dragID = block.id }
+                    if !blockWasDragged { blockWasDragged = true }
+                    if dragDay != days[index] { dragDay = days[index] }
+                    dragState.offset = drag.translation
                 }
             }
             .onEnded { value in
                 defer {
                     dragID = nil
                     dragDay = nil
-                    dragOffset = .zero
+                    dragState.offset = .zero
                 }
                 guard case .second(true, let drag?) = value, columnWidth > 0 else { return }
 
@@ -782,4 +791,27 @@ struct PlannerTimelineBlock: Identifiable {
     var columns = 1
     /// Короткая запись поверх явно более длинной: стоит накладкой, а не делит её блок.
     var isOverlay = false
+}
+
+
+/// Смещение двигаемого блока.
+@Observable
+@MainActor
+final class PlannerDragState {
+    var offset: CGSize = .zero
+}
+
+/// Читает смещение сам, поэтому при движении мыши обновляется только этот блок.
+private struct PlannerDragOffsetModifier: ViewModifier {
+    let state: PlannerDragState
+    let active: Bool
+    let baseX: CGFloat
+    let baseY: CGFloat
+
+    func body(content: Content) -> some View {
+        content.offset(
+            x: baseX + (active ? state.offset.width : 0),
+            y: baseY + (active ? state.offset.height : 0)
+        )
+    }
 }
