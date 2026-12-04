@@ -234,6 +234,7 @@ function groupAsRecord(a: Json): Json | null {
     staff: { id: staffId, name: a.staff?.name ?? "" },
     client: { name: a.service?.title || "Групповое событие" },
     services: a.service?.title ? [{ title: a.service.title }] : [],
+    activityId: Number(a.id),
     resource_instances: a.resource_instances ?? [], records_count: a.records_count ?? a.clients_count ?? 0,
     attendance: 0,
   };
@@ -367,11 +368,22 @@ async function sync(): Promise<string> {
 
   // Групповые события Насти (ресурс «Новик Анастасия»): обычный список записей их не содержит.
   const allGroups = await ycGroups(ymd(startDay), ymd(endDay));
+  // Кто записан на групповое событие: записи журнала с номером события (только чтение).
+  const rosters = new Map<number, string[]>();
+  for (const r of allRecords) {
+    if (r.deleted || !r.activity_id) continue;
+    const nm = String(r.client?.display_name || r.client?.name || "").trim();
+    if (!nm) continue;
+    const list = rosters.get(r.activity_id) ?? [];
+    if (!list.includes(nm)) list.push(nm);
+    rosters.set(r.activity_id, list);
+  }
   for (const a of allGroups) {
     const g = groupAsRecord(a);
     if (!g || !mark(g)) continue;
     if (isExcluded(String(g.client.name ?? ""), excluded)) continue;
     g.fromGroup = true;
+    g.ycClients = (rosters.get(Number(a.id)) ?? []).sort((x, y) => x.localeCompare(y, "ru"));
     fetched.push(g);
   }
 
@@ -470,7 +482,11 @@ async function sync(): Promise<string> {
       }
     }
     if (client.id != null) payload.ycClientId = client.id;
-    if (rec.fromGroup) payload.ycGroup = true;
+    if (rec.fromGroup) {
+      payload.ycGroup = true;
+      // Список записанных обновляем и у старых записей; пустой не храним.
+      if (rec.ycClients?.length) payload.ycClients = rec.ycClients; else delete payload.ycClients;
+    }
     // Метка «совместная» ставится и старым записям, и снимается, если второй ресурс убрали.
     if (joint) payload.ycJoint = true; else delete payload.ycJoint;
     applyNoShow(payload, rec, begin);
