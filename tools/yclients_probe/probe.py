@@ -1,37 +1,17 @@
-"""Диагностика (только чтение): что есть в YClients на 6 декабря. Без имён клиентов."""
+"""Диагностика (только чтение): что лежит в Supabase для турнира 6 декабря. Без имён клиентов."""
 import os, requests
-from collections import Counter
-
-C = os.environ["YCLIENTS_COMPANY_ID"].strip()
-H = {"Authorization": f"Bearer {os.environ['YCLIENTS_PARTNER_TOKEN'].strip()}, User {os.environ['YCLIENTS_USER_TOKEN'].strip()}",
-     "Accept": "application/vnd.api.v2+json"}
-DAY = "2026-12-06"
-
-def get(url, **p):
-    r = requests.get(url, headers=H, params=p, timeout=30)
-    return r.status_code, (r.json() if r.content else None)
-
-recs, page = [], 1
-while page < 20:
-    s, d = get(f"https://api.yclients.com/api/v1/records/{C}", start_date="2026-12-05", end_date="2026-12-07", page=page, count=200)
-    batch = (d or {}).get("data", []) or []
-    print("страница", page, "статус", s, len(batch))
-    recs += batch
-    if len(batch) < 200: break
-    page += 1
-recs = [r for r in recs if str(r.get("datetime", ""))[:10] == DAY]
-print("записей журнала за день:", len(recs))
-print("по услугам:", Counter((r.get("services") or [{}])[0].get("title", "?") for r in recs).most_common(15))
-for r in recs:
-    if r.get("activity_id") or any(w in str((r.get("services") or [{}])[0].get("title", "")).lower() for w in ("турнир", "детск", "любител")):
-        print("запись:", r.get("datetime"), "корт:", (r.get("staff") or {}).get("name"), "услуга:", (r.get("services") or [{}])[0].get("title"),
-              "activity_id:", r.get("activity_id"), "deleted:", r.get("deleted"), "ресурсы:", r.get("resource_instance_ids"), "комм-длина:", len(r.get("comment") or ""))
-s, d = get(f"https://api.yclients.com/api/v2/companies/{C}/activities", **{"filter[from]": f"{DAY} 00:00:00", "filter[to]": f"{DAY} 23:59:59"})
-for x in (d or {}).get("data", []):
-    at = x["attributes"]
-    s2, c = get(f"https://api.yclients.com/api/v1/activity/{C}/{x['id']}")
-    card = (c or {}).get("data", {}) or {}
-    print("событие:", at.get("date"), "длит:", at.get("length"), "услуга:", (card.get("service") or {}).get("title"), "корт:", (card.get("staff") or {}).get("name"),
-          "записано:", card.get("records_count"), "/", at.get("capacity"), "ресурсов:", len(card.get("resource_instances") or []),
-          "ресурсы:", [i.get("title") for i in card.get("resource_instances") or []],
-          "комм:", len(card.get("comment") or ""), "инстр:", len(card.get("instructions") or ""), "услуга.комм:", len((card.get("service") or {}).get("comment") or ""))
+U = os.environ["SUPABASE_URL"].rstrip("/"); K = os.environ["SUPABASE_SERVICE_KEY"].strip()
+H = {"apikey": K, "Authorization": f"Bearer {K}"}
+r = requests.get(f"{U}/rest/v1/records", headers=H, params={"select": "id,payload,updated_at,deleted_at", "kind": "eq.planner.event", "limit": "5000"}, timeout=60)
+print("статус", r.status_code)
+rows = r.json()
+n = 0
+for x in rows:
+    p = x.get("payload") or {}
+    if p.get("source") != "yclients" or not str(p.get("start", "")).startswith("2026-12-06"): continue
+    n += 1
+    print("запись:", p.get("start"), "scope:", p.get("scope"), "название:", str(p.get("title"))[:60], "ycGroup:", p.get("ycGroup"),
+          "ycJoint:", p.get("ycJoint"), "ycClients:", len(p.get("ycClients") or []), "updated:", x.get("updated_at"), "deleted:", x.get("deleted_at"), "ключи:", sorted(k for k in p if k.startswith("yc")))
+print("всего yclients-записей на 6 декабря:", n)
+hb = requests.get(f"{U}/rest/v1/records", headers=H, params={"select": "payload", "kind": "eq.sys.heartbeat"}, timeout=30).json()
+for h in hb: print("heartbeat:", str((h.get("payload") or {}).get("lastRun")), str((h.get("payload") or {}).get("summary"))[:300])
