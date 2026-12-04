@@ -652,6 +652,7 @@ struct PlannerTimelineView: View {
                     if dragID != block.id { dragID = block.id }
                     if !blockWasDragged { blockWasDragged = true }
                     if dragDay != days[index] { dragDay = days[index] }
+                    PlannerDragState.isActive = true
                     dragState.offset = drag.translation
                 }
             }
@@ -660,6 +661,7 @@ struct PlannerTimelineView: View {
                     dragID = nil
                     dragDay = nil
                     dragState.offset = .zero
+                    PlannerDragState.isActive = false
                 }
                 guard case .second(true, let drag?) = value, columnWidth > 0 else { return }
 
@@ -798,6 +800,8 @@ struct PlannerTimelineBlock: Identifiable {
 @Observable
 @MainActor
 final class PlannerDragState {
+    /// Пока двигают запись, фоновую синхронизацию не запускаем: она вызывала подфризы.
+    static var isActive = false
     var offset: CGSize = .zero
 }
 

@@ -29,6 +29,14 @@ struct SyncSettingsView: View {
                         }
                     }
                     .disabled(isWorking)
+                    Button("Перечитать всё с сервера") {
+                        isWorking = true
+                        Task {
+                            await sync.resyncEverything()
+                            isWorking = false
+                        }
+                    }
+                    .disabled(isWorking)
                 }
             } footer: {
                 if !account.isServerMode {

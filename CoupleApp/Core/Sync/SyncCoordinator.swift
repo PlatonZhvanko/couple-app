@@ -55,13 +55,19 @@ final class SyncCoordinator {
         // Если в новой версии приложения появились новые типы записей,
         // забираем всё заново, чтобы получить их и со старых дат.
         // Версия полей записей: при её смене тоже забираем всё заново (старые сборки пропускали новые поля).
-        let kinds = adapters.keys.sorted().joined(separator: ",") + "|fields4"
+        let kinds = adapters.keys.sorted().joined(separator: ",") + "|fields5"
         if UserDefaults.standard.string(forKey: Keys.knownKinds) != kinds {
             UserDefaults.standard.removeObject(forKey: Keys.cursor)
             UserDefaults.standard.set(kinds, forKey: Keys.knownKinds)
         }
         lastSyncedAt = UserDefaults.standard.object(forKey: Keys.lastSynced) as? Date
         refreshStatus()
+    }
+
+    /// Забрать все записи с сервера заново (на случай, если часть не подтянулась).
+    func resyncEverything() async {
+        UserDefaults.standard.removeObject(forKey: Keys.cursor)
+        await syncNow()
     }
 
     /// Вызывается при входе/выходе из аккаунта.
@@ -90,6 +96,8 @@ final class SyncCoordinator {
 
     func syncNow() async {
         guard account.isServerMode else { return }
+        // Не мешаем плавному перетаскиванию записи: следующий опрос подхватит всё через несколько секунд.
+        if PlannerDragState.isActive { return }
         guard let client = account.client, client.session != nil else {
             // Раньше здесь было молчаливое «ничего не делаем»: данные не ходили, а ошибки не было видно.
             lastError = "Нет токена входа (сессия потеряна)"; lastErrorAt = .now
