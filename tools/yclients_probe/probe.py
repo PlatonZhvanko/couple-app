@@ -11,8 +11,15 @@ def get(url, **p):
     r = requests.get(url, headers=H, params=p, timeout=30)
     return r.status_code, (r.json() if r.content else None)
 
-s, d = get(f"https://api.yclients.com/api/v1/records/{C}", start_date=DAY, end_date=DAY, count=300)
-recs = (d or {}).get("data", [])
+recs, page = [], 1
+while page < 20:
+    s, d = get(f"https://api.yclients.com/api/v1/records/{C}", start_date="2026-12-05", end_date="2026-12-07", page=page, count=200)
+    batch = (d or {}).get("data", []) or []
+    print("страница", page, "статус", s, len(batch))
+    recs += batch
+    if len(batch) < 200: break
+    page += 1
+recs = [r for r in recs if str(r.get("datetime", ""))[:10] == DAY]
 print("записей журнала за день:", len(recs))
 print("по услугам:", Counter((r.get("services") or [{}])[0].get("title", "?") for r in recs).most_common(15))
 for r in recs:
