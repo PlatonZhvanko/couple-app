@@ -209,6 +209,8 @@ final class PlannerEvent: SyncableModel {
         var courtAsk: Bool?
         /// Запись YClients с двумя ресурсами (Новик и Жванко): совместная, алая у обоих.
         var ycJoint: Bool?
+        /// Список записанных клиентов из YClients (только чтение, ставит синхронизация).
+        var ycClients: [String]?
     }
 
     static let recordKind = "planner.event"
@@ -261,6 +263,8 @@ final class PlannerEvent: SyncableModel {
     var courtAsk: Bool = false
     /// Совместная запись YClients (два ресурса): алая, с сердцем.
     var ycJoint: Bool = false
+    /// Записанные в YClients клиенты (имена через перевод строки). Пусто — списка нет.
+    var ycClientsRaw: String = ""
     /// Статусы по дням (сделано / не сделано / перенесено).
     var statusRaw: String = ""
     /// Тип дела из базы («Тренировка», «Закупка»). Пусто — разовое дело.
@@ -292,7 +296,8 @@ final class PlannerEvent: SyncableModel {
             partnerStatuses: partnerStatusRaw.isEmpty ? nil : partnerStatusRaw,
             source: source,
             courtAsk: courtAsk ? true : nil,
-            ycJoint: ycJoint ? true : nil
+            ycJoint: ycJoint ? true : nil,
+            ycClients: ycClientsRaw.isEmpty ? nil : ycClientsRaw.components(separatedBy: "\n")
         )
     }
 
@@ -328,7 +333,11 @@ final class PlannerEvent: SyncableModel {
         source = payload.source
         courtAsk = payload.courtAsk ?? false
         ycJoint = payload.ycJoint ?? false
+        ycClientsRaw = (payload.ycClients ?? []).joined(separator: "\n")
     }
+
+    /// Клиенты, записанные на это событие в YClients.
+    var ycClientNames: [String] { ycClientsRaw.isEmpty ? [] : ycClientsRaw.components(separatedBy: "\n") }
 
     var isFromYClients: Bool { source == "yclients" }
     /// Совместная запись YClients: есть оба ресурса.

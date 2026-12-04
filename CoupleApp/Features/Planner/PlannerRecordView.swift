@@ -115,6 +115,7 @@ struct PlannerRecordView: View {
                         if isCancelled { finesSection } else { paymentsSection }
                     }
                     if event.isFromYClients { yclientsSection }
+                    if event.isFromYClients, !event.ycClientNames.isEmpty { ycRosterSection }
                     if let linkedRecord { courtConfirmedSection(linkedRecord) }
                     actionsSection
                 }
@@ -260,6 +261,17 @@ struct PlannerRecordView: View {
             } else {
                 Text("Max: номер копируется, вставьте его в поиск Max.")
             }
+        }
+    }
+
+    /// Простой список записанных в YClients (только чтение, без оплаты).
+    private var ycRosterSection: some View {
+        Section {
+            ForEach(Array(event.ycClientNames.enumerated()), id: \.offset) { _, name in
+                Label(name, systemImage: "person")
+            }
+        } header: {
+            Text("Записаны в YClients: \(event.ycClientNames.count)")
         }
     }
 
