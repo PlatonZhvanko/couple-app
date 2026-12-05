@@ -310,8 +310,8 @@ function buildOlimpic(all, nastyaId, zhvankoId, groups = []) {
         return true;
     });
     // Записи участников группового события отдельно не показываем: они видны списком внутри события.
-    const shownActivities = new Set(groupRecs.map((g) => Number(g.activityId)));
-    all = [...all.filter((r) => !(r.activity_id && shownActivities.has(Number(r.activity_id)))), ...groupRecs];
+    // Записи с номером события (участники) не показываем никогда: они видны только списком внутри события.
+    all = [...all.filter((r) => !r.activity_id), ...groupRecs];
     const live = all.filter((r) => !r.deleted && r.staff?.id && !adminIds.has(r.staff.id) && !isAdminText(r.staff.name) &&
         !/^\s*администратор/i.test(String(r.client?.display_name || r.client?.name || "")));
     // Корты — это сотрудники журнала, у которых есть записи в окне.

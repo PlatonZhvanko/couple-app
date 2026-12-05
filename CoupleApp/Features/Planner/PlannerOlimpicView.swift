@@ -89,7 +89,7 @@ struct PlannerOlimpicView: View {
             // Запись участника внутри группового события (турнир, группа) отдельной накладкой не рисуем.
             if b.group != true, let (s0, e0) = interval(b),
                list.contains(where: { a in
-                   guard a.group == true, a.court == b.court, let (s2, e2) = interval(a) else { return false }
+                   guard a.group == true, let (s2, e2) = interval(a) else { return false }
                    return s2 < e0 && e2 > s0
                }) { return false }
             guard let (s, e) = interval(b), !key(b).isEmpty else { return true }
