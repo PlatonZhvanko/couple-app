@@ -294,7 +294,9 @@ function buildOlimpic(all: Json[], nastyaId: number | null, zhvankoId: number | 
     g.staff.name = name;
     return true;
   });
-  all = [...all, ...groupRecs];
+  // Записи участников группового события отдельно не показываем: они видны списком внутри события.
+  const shownActivities = new Set<number>(groupRecs.map((g) => Number(g.activityId)));
+  all = [...all.filter((r) => !(r.activity_id && shownActivities.has(Number(r.activity_id)))), ...groupRecs];
   const live = all.filter((r) =>
     !r.deleted && r.staff?.id && !adminIds.has(r.staff.id) && !isAdminText(r.staff.name) &&
     !/^\s*администратор/i.test(String(r.client?.display_name || r.client?.name || "")));
@@ -526,7 +528,7 @@ async function sync(): Promise<string> {
   const windowStart = iso(startDay);
   for (const [rid, old] of existing) {
     const p: Json = old.payload ?? {};
-    if (old.kind === "planner.event" && p.source === "yclients" && !seen.has(rid) && !old.deleted_at && !(p.ycGroup && !groupsOk) &&
+    if (old.kind === "planner.event" && p.source === "yclients" && !seen.has(rid) && !old.deleted_at && !p.ycGroup &&
         !p.statuses && !p.partnerStatuses && (p.start ?? "") >= windowStart) {
       const key = dayKey(new Date(p.start));
       const keys = String(p.cancelledDays ?? "").split(",").filter(Boolean);
@@ -534,6 +536,42 @@ async function sync(): Promise<string> {
       rows.push({ id: rid, couple_id: coupleId, kind: "planner.event", updated_at: now, deleted_at: null,
         payload: { ...p, cancelledDays: [...keys, key].join(",") } });
     }
+  }
+
+  // Групповые события, ошибочно отменённые синхронизацией (событие есть в YClients, статусов Настя не ставила): возвращаем.
+  // Отмена, поставленная в приложении вручную, у событий, которых в YClients больше нет, остаётся.
+  for (const [rid, old] of existing) {
+    const p: Json = old.payload ?? {};
+    if (old.kind !== "planner.event" || p.source !== "yclients" || !p.ycGroup || old.deleted_at || !seen.has(rid)) continue;
+    if (p.statuses || p.partnerStatuses || p.ycCancelled || !String(p.cancelledDays ?? "")) continue;
+    const queued = rows.find((r) => r.id === rid);
+    if (queued) { delete queued.payload.cancelledDays; continue; }
+    const { cancelledDays: _c, ...rest } = p;
+    rows.push({ id: rid, couple_id: coupleId, kind: "planner.event", updated_at: now, deleted_at: null, payload: rest });
+  }
+
+  // Отдельные записи участников под групповым событием (старые копии) убираем из планера.
+  const groupEvents = [...existing.values()].filter((o) =>
+    o.kind === "planner.event" && !o.deleted_at && o.payload?.source === "yclients" && o.payload?.ycGroup);
+  const activityRecordIds = new Set<string>();
+  for (const r of allRecords) {
+    if (!r.activity_id) continue;
+    activityRecordIds.add(await uuid5(`event:${r.id}`));
+    activityRecordIds.add(await uuid5(`event:owner:${r.id}`));
+  }
+  for (const [rid, old] of existing) {
+    const p: Json = old.payload ?? {};
+    if (old.kind !== "planner.event" || p.source !== "yclients" || p.ycGroup || old.deleted_at || seen.has(rid)) continue;
+    const s0 = Date.parse(p.start ?? ""), e0 = Date.parse(p.end ?? "");
+    const underGroup = activityRecordIds.has(rid) || groupEvents.some((g) => {
+      const gp: Json = g.payload;
+      return gp.scope === p.scope && (gp.notes ?? "") === (p.notes ?? "") &&
+        Date.parse(gp.start) < e0 && s0 < Date.parse(gp.end);
+    });
+    if (!underGroup) continue;
+    const prev = rows.findIndex((r) => r.id === rid);
+    if (prev >= 0) rows.splice(prev, 1);
+    rows.push({ id: rid, couple_id: coupleId, kind: "planner.event", updated_at: now, deleted_at: now, payload: p });
   }
 
   // Старые записи первых версий в «Клиентах» убираем.

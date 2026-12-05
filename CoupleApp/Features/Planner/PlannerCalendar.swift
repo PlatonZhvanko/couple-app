@@ -155,7 +155,18 @@ extension PlannerEvent {
 extension Array where Element == PlannerEvent {
     /// События дня: сначала «весь день», потом по времени начала.
     func occurrences(on day: Date) -> [PlannerOccurrence] {
-        compactMap { $0.occurrence(on: day) }
+        let all = compactMap { $0.occurrence(on: day) }
+        // Групповое событие YClients со списком записанных: отдельные записи участников поверх него
+        // не показываем (список виден при заходе в событие). Работает и для уже сохранённых записей.
+        let groups = all.filter { $0.event.isFromYClients && !$0.event.ycClientsRaw.isEmpty }
+        let visible = groups.isEmpty ? all : all.filter { occ in
+            guard occ.event.isFromYClients, occ.event.ycClientsRaw.isEmpty else { return true }
+            return !groups.contains { g in
+                g.event !== occ.event && g.start < occ.end && occ.start < g.end
+                    && g.event.notes == occ.event.notes && g.event.scope == occ.event.scope
+            }
+        }
+        return visible
             .sorted { lhs, rhs in
                 if lhs.event.isAllDay != rhs.event.isAllDay { return lhs.event.isAllDay }
                 if lhs.start != rhs.start { return lhs.start < rhs.start }
