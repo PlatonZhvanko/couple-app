@@ -1,0 +1,38 @@
+{
+  "name": "Вдвоём",
+  "identifier": "com.couple.vdvoem.source",
+  "iconURL": "https://raw.githubusercontent.com/PlatonZhvanko/couple-app/sidestore/icon.png",
+  "tintColor": "E8567F",
+  "sourceURL": "https://raw.githubusercontent.com/PlatonZhvanko/couple-app/sidestore/source.json",
+  "apps": [
+    {
+      "name": "Вдвоём",
+      "bundleIdentifier": "com.couple.vdvoem",
+      "developerName": "Платоня",
+      "subtitle": "Приложение для двоих",
+      "iconURL": "https://raw.githubusercontent.com/PlatonZhvanko/couple-app/sidestore/icon.png",
+      "tintColor": "E8567F",
+      "screenshotURLs": [],
+      "screenshots": [],
+      "permissions": [],
+      "localizedDescription": "Планер, питание, сон, настроение, клиенты и авто.",
+      "version": "0.1.153",
+      "versionDate": "2026-12-05T12:06:08Z",
+      "downloadURL": "https://raw.githubusercontent.com/PlatonZhvanko/couple-app/sidestore/Vdvoem.ipa",
+      "size": 6900970,
+      "sha256": "6e615630a992227b991c796aef65d71789359fc92808221ae5fe9098d3113e27",
+      "versions": [
+        {
+          "version": "0.1.153",
+          "buildVersion": "153",
+          "date": "2026-12-05T12:06:08Z",
+          "downloadURL": "https://raw.githubusercontent.com/PlatonZhvanko/couple-app/sidestore/Vdvoem.ipa",
+          "size": 6900970,
+          "sha256": "6e615630a992227b991c796aef65d71789359fc92808221ae5fe9098d3113e27",
+          "minOSVersion": "18.0"
+        }
+      ]
+    }
+  ],
+  "news": []
+}
