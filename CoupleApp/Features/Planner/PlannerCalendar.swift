@@ -163,7 +163,6 @@ extension Array where Element == PlannerEvent {
             guard occ.event.isFromYClients, occ.event.ycClientsRaw.isEmpty else { return true }
             return !groups.contains { g in
                 g.event !== occ.event && g.start < occ.end && occ.start < g.end
-                    && g.event.notes == occ.event.notes && g.event.scope == occ.event.scope
             }
         }
         return visible
