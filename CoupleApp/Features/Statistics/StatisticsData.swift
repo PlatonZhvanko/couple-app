@@ -62,13 +62,9 @@ struct StatisticsVisit: Identifiable {
     /// Занятие отменено: оплата здесь — это штраф.
     var cancelled = false
 
-    /// Долг: явно отмечено «не оплачено» (сразу, даже если занятие сегодня позже),
-    /// либо занятие уже прошло, а оплата так и не отмечена.
-    var isDebt: Bool {
-        guard !cancelled else { return false }
-        if method == .unpaid { return true }
-        return method == .none && start <= .now
-    }
+    /// Долг: только явно выбранное «не оплачено» (в том числе отмена с долгом).
+    /// «Не отмечено» долгом не считается и в деньги не попадает.
+    var isDebt: Bool { method == .unpaid }
 
     /// Штраф за отмену не оплачен.
     var isUnpaidFine: Bool { cancelled && method == .unpaid }
