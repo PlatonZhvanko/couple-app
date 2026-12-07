@@ -538,6 +538,23 @@ async function sync(): Promise<string> {
     }
   }
 
+  // Групповое событие пропало из YClients (не набралась группа): убираем его из планера.
+  // Только если список групповых загрузился целиком, событие в окне синхронизации и Настя не ставила статусов.
+  // Удалённое вручную («надгробие») не трогаем и не возвращаем. YClients не меняем.
+  if (groupsOk) {
+    const from = iso(startDay), to = iso(endDay);
+    for (const [rid, old] of existing) {
+      const p: Json = old.payload ?? {};
+      if (old.kind !== "planner.event" || p.source !== "yclients" || !p.ycGroup || old.deleted_at || seen.has(rid)) continue;
+      if (p.statuses || p.partnerStatuses) continue;
+      const st = String(p.start ?? "");
+      if (!st || st < from || st > to) continue;
+      const prev = rows.findIndex((r) => r.id === rid);
+      if (prev >= 0) rows.splice(prev, 1);
+      rows.push({ id: rid, couple_id: coupleId, kind: "planner.event", updated_at: now, deleted_at: now, payload: p });
+    }
+  }
+
   // Групповые события, ошибочно отменённые синхронизацией (событие есть в YClients, статусов Настя не ставила): возвращаем.
   // Отмена, поставленная в приложении вручную, у событий, которых в YClients больше нет, остаётся.
   for (const [rid, old] of existing) {
