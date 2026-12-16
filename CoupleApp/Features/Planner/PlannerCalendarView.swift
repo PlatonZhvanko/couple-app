@@ -934,7 +934,20 @@ struct PlannerEventRow: View {
     var court: PlannerCourtState = .none
     var courtColor: Color = .white
 
+    @Query(filter: #Predicate<PlannerErrandKind> { $0.deletedAt == nil })
+    private var errandKinds: [PlannerErrandKind]
+
     private var event: PlannerEvent { occurrence.event }
+
+    /// Название в списке дня: у регулярного дела впереди эмодзи его типа (а не общий чемодан).
+    private var rowTitle: String {
+        if event.isFromYClients { return event.plainTitle }
+        guard !event.errandType.isEmpty, event.scopeValue != .shared else { return event.displayTitle }
+        let kind = errandKinds.first {
+            $0.member == account.current && $0.name.caseInsensitiveCompare(event.errandType) == .orderedSame
+        }
+        return "\(kind?.displayEmoji ?? "💼") \(event.plainTitle)"
+    }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -944,7 +957,7 @@ struct PlannerEventRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     if event.isFromYClients || court == .confirmed { ClientsYClientsBadge(size: 14) }
-                    Text(event.isFromYClients ? event.plainTitle : event.displayTitle)
+                    Text(rowTitle)
                         .font(.body.weight([.cancelled, .fineUnpaid, .finePaid].contains(badge) ? .heavy : .medium))
                         .foregroundStyle(court == .request ? Color.black : Color.primary)
                 }

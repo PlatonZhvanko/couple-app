@@ -83,11 +83,12 @@ struct PlannerOlimpicView: View {
             b.client.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         }
         func rank(_ b: PlannerOlimpicDay.Booking) -> (Int, Int, Int) {
-            (b.group == true ? 0 : 1, -b.length, b.id)
+            (b.nastya == true || b.zhvanko == true ? 0 : (b.group == true ? 1 : 2), -b.length, b.id)
         }
         return list.filter { b in
             // Запись участника внутри группового события (турнир, группа) отдельной накладкой не рисуем.
-            if b.group != true, let (s0, e0) = interval(b),
+            // Записи тренеров (Настя/Платоня) не прячем: они должны гореть в Олимпике всегда.
+            if b.group != true, b.nastya != true, b.zhvanko != true, let (s0, e0) = interval(b),
                list.contains(where: { a in
                    guard a.group == true, let (s2, e2) = interval(a) else { return false }
                    return s2 < e0 && e2 > s0
